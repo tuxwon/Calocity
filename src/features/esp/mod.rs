@@ -1,5 +1,8 @@
 //! ESP: player boxes, health/ammo, names, weapons, skeleton and info flags.
 
+pub mod chams;
+pub mod glow;
+
 use crate::cstypes::{bone_ids, hit_groups};
 use crate::memory;
 use crate::schema;

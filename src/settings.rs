@@ -1383,6 +1383,7 @@ impl Changer {
                 },
             );
         }
+        crate::features::changer::save();
     }
 
     pub fn clear_selected(&self) {
@@ -1396,12 +1397,14 @@ impl Changer {
                 skins.remove(&weapon.def_index);
             }
         }
+        crate::features::changer::save();
     }
 
     pub fn apply_agents(&self) {
         if let Ok(mut agents) = self.agents.lock() {
             *agents = (self.ct_agent.get() as i16, self.t_agent.get() as i16);
         }
+        crate::features::changer::save();
     }
 }
 

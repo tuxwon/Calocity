@@ -24,12 +24,19 @@ pub fn on_present() {
     esp::draw();
     misc::draw();
     world::draw();
-    super::rendering::menu::draw();
+    if !super::rendering::imgui_menu::available() {
+        super::rendering::menu::draw();
+    }
     super::rendering::widgets::draw();
 }
 
 /// Called on the frame stage where the level becomes active.
 pub fn on_level_init() {
+    use std::sync::OnceLock;
+    static MATERIALS: OnceLock<bool> = OnceLock::new();
+    if !*MATERIALS.get_or_init(|| super::systems::materials::initialize()) {
+        let _ = super::systems::materials::initialize();
+    }
     misc::on_level_init();
     world::on_level_init();
     changer::on_level_init();

@@ -138,28 +138,47 @@ pub fn max_clients() -> i32 {
     memory::safe_read::<i32>(globals + 0x20).unwrap_or(64)
 }
 
-type CvarEntry = (String, usize);
+struct CvarEntry {
+    name: String,
+    address: usize,
+    checked: u64,
+}
+
+const CVAR_MISS_RETRY_MS: u64 = 10_000;
 
 fn cvar_cache() -> &'static Mutex<Vec<CvarEntry>> {
     static CACHE: OnceLock<Mutex<Vec<CvarEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(64)))
 }
 
-/// Resolved cvar object for `name`, cached. A failed lookup is retried because
-/// the table walk is only paid while the cvar is missing.
+/// Resolved cvar object for `name`, cached. A failed lookup is cached too, so
+/// the expensive table walk runs at most once per retry interval.
 pub fn cvar_address(name: &str) -> Option<usize> {
+    let now = crate::hooks::ticks();
     {
         let cache = cvar_cache().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, address)) = cache.iter().find(|(key, _)| key == name) {
-            return (*address != 0).then_some(*address);
+        if let Some(entry) = cache.iter().find(|entry| entry.name == name) {
+            if entry.address != 0 {
+                return Some(entry.address);
+            }
+            if now.saturating_sub(entry.checked) < CVAR_MISS_RETRY_MS {
+                return None;
+            }
         }
     }
     let cvar = crate::addresses::globals::cvar()?;
     let address = cvar.find_by_name(name).unwrap_or(0);
-    if address != 0 {
+    {
         let mut cache = cvar_cache().lock().unwrap_or_else(|e| e.into_inner());
-        if !cache.iter().any(|(key, _)| key == name) {
-            cache.push((name.to_owned(), address));
+        if let Some(entry) = cache.iter_mut().find(|entry| entry.name == name) {
+            entry.address = address;
+            entry.checked = now;
+        } else {
+            cache.push(CvarEntry {
+                name: name.to_owned(),
+                address,
+                checked: now,
+            });
         }
     }
     (address != 0).then_some(address)

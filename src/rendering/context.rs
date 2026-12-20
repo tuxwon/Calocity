@@ -141,7 +141,7 @@ pub fn on_present(swap_chain: *mut c_void) {
             return;
         }
     }
-    let (rtv, device_ctx, width, height) = {
+    let (rtv, device_ctx, width, height, device_raw) = {
         let mut guard = slot().lock().unwrap_or_else(|e| e.into_inner());
         let Some(ctx) = guard.as_mut() else {
             return;
@@ -154,17 +154,23 @@ pub fn on_present(swap_chain: *mut c_void) {
             ctx.context.clone(),
             ctx.width,
             ctx.height,
+            ctx.device.as_raw() as *mut c_void,
         )
     };
+    if !super::imgui_menu::available() {
+        super::imgui_menu::initialize(device_raw);
+    }
     let Some(rtv) = rtv else {
         return;
     };
     unsafe { device_ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None) };
     drop(rtv);
 
-    crate::features::on_present();
-    xdraw::end_frame();
-    let _ = (width, height);
+    if crate::hooks::is_ready() {
+        crate::features::on_present();
+        xdraw::end_frame();
+        super::imgui_menu::render(width, height);
+    }
 }
 
 pub fn shutdown() {

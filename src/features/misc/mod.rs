@@ -7,6 +7,8 @@ use crate::memory;
 use crate::settings;
 use crate::systems::{cur_time, events, local, view};
 use crate::math::{Vector2, Vector3};
+pub mod scoreboard;
+
 use crate::rendering::xdraw::{self, Color};
 use crate::rendering::theme;
 
@@ -140,6 +142,7 @@ pub fn apply_camera(view_setup: usize) {
 
 pub fn on_level_init() {
     apply_removals();
+    scoreboard::on_level_change();
 }
 
 pub fn draw() {
@@ -300,5 +303,87 @@ pub fn draw() {
             dl.line(cx + size, cy - size, cx + size * 0.4, cy - size * 0.4, color, 1.5, false);
             dl.line(cx + size, cy + size, cx + size * 0.4, cy + size * 0.4, color, 1.5, false);
         }
+    }
+    draw_projectile_trajectory(dl, &misc.projectile_trajectory);
+}
+
+fn draw_projectile_trajectory(dl: &mut xdraw::DrawList, cfg: &settings::ProjectileTrajectory) {
+    if !cfg.enabled.get() {
+        return;
+    }
+    let snapshot = local::get();
+    if snapshot.pawn == 0 || !snapshot.is_alive || local::is_in_cinematic() {
+        return;
+    }
+    let services = memory::safe_read::<usize>(
+        snapshot.pawn + crate::schema!("C_BasePlayerPawn", "m_pWeaponServices"),
+    )
+    .unwrap_or(0);
+    if services == 0 {
+        return;
+    }
+    let handle = memory::safe_read::<u32>(
+        services + crate::schema!("CPlayer_WeaponServices", "m_hActiveWeapon"),
+    )
+    .unwrap_or(0);
+    let weapon = crate::systems::entities::lookup(handle);
+    if weapon == 0 {
+        return;
+    }
+    let subclass = memory::safe_read::<usize>(
+        weapon + crate::schema!("C_BaseEntity", "m_nSubclassID"),
+    )
+    .unwrap_or(0);
+    let vdata = memory::safe_read::<usize>(subclass + 0x8).unwrap_or(0);
+    if vdata == 0 {
+        return;
+    }
+    let weapon_type = memory::safe_read::<u32>(
+        vdata + crate::schema!("CCSWeaponBaseVData", "m_WeaponType"),
+    )
+    .unwrap_or(0);
+    if weapon_type != crate::cstypes::weapon_type::GRENADE {
+        return;
+    }
+    let eye = crate::features::combat::eye_position(snapshot.pawn);
+    let view = crate::systems::input::get_view_angles();
+    let pitch = crate::math::deg_to_rad(view.x);
+    let yaw = crate::math::deg_to_rad(view.y);
+    let forward = Vector3::new(yaw.cos() * pitch.cos(), yaw.sin() * pitch.cos(), -pitch.sin());
+    let mut pos = eye + forward * 16.0;
+    let speed = memory::safe_read::<f32>(
+        vdata + crate::schema!("CCSWeaponBaseVData", "m_flThrowVelocity"),
+    )
+    .unwrap_or(750.0);
+    let speed = if speed.is_finite() && speed > 50.0 { speed } else { 750.0 };
+    let mut velocity = forward * speed + Vector3::new(0.0, 0.0, if cfg.straight_throw.get() { 50.0 } else { 0.0 });
+    let interval = crate::systems::interval_per_tick().max(0.001);
+    let gravity = 800.0f32;
+    let color = cfg.held_color.get();
+    let mut points: Vec<(f32, f32)> = Vec::new();
+    for _ in 0..96 {
+        velocity.z -= gravity * interval;
+        let next = pos + velocity * interval;
+        let trace = crate::systems::tracing::trace_skip(&pos, &next, snapshot.pawn, 0x1c3003, 0);
+        if trace.fraction < 1.0 {
+            pos = trace.position;
+            let screen = crate::systems::view::project(&pos);
+            if crate::systems::view::projection_valid(&screen) {
+                points.push((screen.x, screen.y));
+            }
+            break;
+        }
+        pos = next;
+        let screen = crate::systems::view::project(&pos);
+        if crate::systems::view::projection_valid(&screen) {
+            points.push((screen.x, screen.y));
+        }
+    }
+    if points.len() < 2 {
+        return;
+    }
+    let c = Color::rgba(color[0], color[1], color[2], color[3]);
+    for pair in points.windows(2) {
+        dl.line(pair[0].0, pair[0].1, pair[1].0, pair[1].1, c, 1.5, false);
     }
 }

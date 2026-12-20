@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::addresses;
@@ -37,6 +37,16 @@ static OVERRIDE_VIEW_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static START: AtomicU64 = AtomicU64::new(0);
 static LAST_ENTITY_REFRESH: AtomicU64 = AtomicU64::new(0);
+static LAST_LEVEL_RULES: AtomicUsize = AtomicUsize::new(0);
+static READY: AtomicBool = AtomicBool::new(false);
+
+pub fn mark_ready() {
+    READY.store(true, Ordering::Release);
+}
+
+pub fn is_ready() -> bool {
+    READY.load(Ordering::Acquire)
+}
 
 /// Entity lists are rebuilt at most every two seconds while the game has not
 /// delivered any add/remove callbacks yet.
@@ -50,7 +60,7 @@ fn entity_refresh_due() -> bool {
     true
 }
 
-fn ticks() -> u64 {
+pub fn ticks() -> u64 {
     use windows_sys::Win32::System::SystemInformation::GetTickCount64;
     unsafe { GetTickCount64() }
 }
@@ -75,11 +85,13 @@ fn install(
         diag::write(Level::Error, &format!("hook: failed to create | {name}"));
         return false;
     }
+    trampoline.store(hook.trampoline(), Ordering::Release);
     if !hook.enable() {
+        trampoline.store(0, Ordering::Release);
+        hook.reset();
         diag::write(Level::Error, &format!("hook: failed to enable | {name}"));
         return false;
     }
-    trampoline.store(hook.trampoline(), Ordering::Release);
     diag::write(Level::Info, &format!("hook installed | {name}"));
     true
 }
@@ -169,6 +181,10 @@ unsafe extern "system" fn create_move_detour(thisptr: usize, slot_index: i32, ac
         return;
     }
     let original: CreateMoveFn = unsafe { memory::as_fn(trampoline) };
+    if !is_ready() {
+        unsafe { original(thisptr, slot_index, active) };
+        return;
+    }
     let snapshot = local::get();
     if snapshot.pawn == 0 || snapshot.controller == 0 {
         unsafe { original(thisptr, slot_index, active) };
@@ -227,18 +243,39 @@ unsafe extern "system" fn create_move_detour(thisptr: usize, slot_index: i32, ac
 
 unsafe extern "system" fn frame_stage_detour(thisptr: usize, stage: i32) {
     let trampoline = FRAME_STAGE_TRAMPOLINE.load(Ordering::Acquire);
+    if !is_ready() {
+        let original: FrameStageFn = unsafe { memory::as_fn(trampoline) };
+        unsafe { original(thisptr, stage) };
+        return;
+    }
     // Run the expensive list walks once per frame, not once per stage.
     if stage == 0 {
         local::update();
         if entities::is_empty() && entity_refresh_due() {
             entities::force_update();
         }
+        crate::features::combat::extras::update_records();
+    }
+    if stage == 6 {
+        crate::features::world::dlight::on_frame_stage();
     }
     if stage == 7 {
-        crate::features::on_level_init();
+        // Stage 7 runs every frame. Run the per-level setup only when the
+        // game rules pointer changes (map load or reconnect).
+        let game_rules = memory::safe_read::<usize>(addresses::globals::get().game_rules).unwrap_or(0);
+        let previous = LAST_LEVEL_RULES.swap(game_rules, Ordering::AcqRel);
+        if game_rules != 0 && previous != game_rules {
+            crate::features::on_level_init();
+        }
     }
     let original: FrameStageFn = unsafe { memory::as_fn(trampoline) };
     unsafe { original(thisptr, stage) };
+    if stage == 6 || stage == 7 {
+        crate::features::world::on_frame_stage();
+        crate::features::changer::on_frame_stage();
+        crate::features::combat::extras::autobuy::on_frame_stage();
+        crate::features::misc::scoreboard::on_frame_stage();
+    }
     if stage == 12 {
         view::update_matrix();
         frame_data::update();
@@ -246,7 +283,9 @@ unsafe extern "system" fn frame_stage_detour(thisptr: usize, stage: i32) {
 }
 
 unsafe extern "system" fn add_entity_detour(thisptr: usize, entity: usize, handle: u32) {
-    entities::on_add_entity(entity, handle);
+    if is_ready() {
+        entities::on_add_entity(entity, handle);
+    }
     let trampoline = ADD_ENTITY_TRAMPOLINE.load(Ordering::Acquire);
     if trampoline != 0 {
         let original: EntityFn = unsafe { memory::as_fn(trampoline) };
@@ -255,7 +294,9 @@ unsafe extern "system" fn add_entity_detour(thisptr: usize, entity: usize, handl
 }
 
 unsafe extern "system" fn remove_entity_detour(thisptr: usize, entity: usize, handle: u32) {
-    entities::on_remove_entity(entity, handle);
+    if is_ready() {
+        entities::on_remove_entity(entity, handle);
+    }
     let trampoline = REMOVE_ENTITY_TRAMPOLINE.load(Ordering::Acquire);
     if trampoline != 0 {
         let original: EntityFn = unsafe { memory::as_fn(trampoline) };
@@ -269,7 +310,9 @@ unsafe extern "system" fn override_view_detour(thisptr: usize, view_setup: usize
         let original: OverrideViewFn = unsafe { memory::as_fn(trampoline) };
         unsafe { original(thisptr, view_setup) };
     }
-    crate::features::misc::apply_camera(view_setup);
+    if is_ready() {
+        crate::features::misc::apply_camera(view_setup);
+    }
 }
 
 unsafe extern "system" fn render_view_detour(thisptr: usize) {
@@ -278,8 +321,10 @@ unsafe extern "system" fn render_view_detour(thisptr: usize) {
         let original: RenderViewFn = unsafe { memory::as_fn(trampoline) };
         unsafe { original(thisptr) };
     }
-    view::update(thisptr + 0x10);
-    frame_data::update();
+    if is_ready() {
+        view::update(thisptr + 0x10);
+        frame_data::update();
+    }
 }
 
 /// Installs the game hooks. The Present hook is required; the CreateMove and
@@ -296,11 +341,13 @@ pub fn initialize() -> bool {
         diag::write(Level::Error, "failed to create the Present hook");
         return false;
     }
+    PRESENT_TRAMPOLINE.store(hook.trampoline(), Ordering::Release);
     if !hook.enable() {
+        PRESENT_TRAMPOLINE.store(0, Ordering::Release);
+        hook.reset();
         diag::write(Level::Error, "failed to enable the Present hook");
         return false;
     }
-    PRESENT_TRAMPOLINE.store(hook.trampoline(), Ordering::Release);
     drop(hook);
     diag::write(Level::Info, "present hook installed");
 
@@ -340,10 +387,12 @@ pub fn initialize() -> bool {
         "override_view",
         override_view_detour as *const () as usize,
     );
+    crate::game_hooks::initialize();
     true
 }
 
 pub fn shutdown() {
+    crate::game_hooks::shutdown();
     for (lock, trampoline) in [
         (&PRESENT, &PRESENT_TRAMPOLINE),
         (&CREATE_MOVE, &CREATE_MOVE_TRAMPOLINE),
@@ -353,6 +402,7 @@ pub fn shutdown() {
         (&RENDER_VIEW, &RENDER_VIEW_TRAMPOLINE),
         (&OVERRIDE_VIEW, &OVERRIDE_VIEW_TRAMPOLINE),
     ] {
+        let _ = &trampoline;
         if let Some(hook) = lock.get() {
             hook.lock().unwrap_or_else(|e| e.into_inner()).reset();
             trampoline.store(0, Ordering::Release);

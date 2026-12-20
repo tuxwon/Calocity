@@ -286,13 +286,27 @@ pub fn try_read_string(address: usize, max_length: usize) -> Option<String> {
     if address == 0 || max_length > usize::MAX - address {
         return None;
     }
-    let mut out = Vec::with_capacity(max_length);
-    for offset in 0..max_length {
+    const CHUNK: usize = 32;
+    let mut out = Vec::with_capacity(max_length.min(256));
+    let mut offset = 0usize;
+    while offset < max_length {
+        if max_length - offset >= CHUNK {
+            if let Some(bytes) = safe_read::<[u8; CHUNK]>(address + offset) {
+                if let Some(end) = bytes.iter().position(|byte| *byte == 0) {
+                    out.extend_from_slice(&bytes[..end]);
+                    break;
+                }
+                out.extend_from_slice(&bytes);
+                offset += CHUNK;
+                continue;
+            }
+        }
         let byte = safe_read::<u8>(address + offset)?;
         if byte == 0 {
             break;
         }
         out.push(byte);
+        offset += 1;
     }
     Some(unsafe { String::from_utf8_unchecked(out) })
 }

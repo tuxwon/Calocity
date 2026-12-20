@@ -108,6 +108,34 @@ unsafe extern "system" fn vectored_handler(info: *mut ExceptionPointers) -> i32 
         0
     };
     record_crash(record.code, record.address as usize, accessed, &phase());
+    if !pointers.context.is_null() {
+        let ctx = pointers.context as *const u8;
+        let rip = unsafe { *(ctx.add(0xf8) as *const usize) };
+        let rsp = unsafe { *(ctx.add(0x98) as *const usize) };
+        write(
+            Level::Fatal,
+            &format!(
+                "CONTEXT rip=0x{rip:X} rsp=0x{rsp:X} caller={}",
+                describe_address(rip)
+            ),
+        );
+        if rsp >= 0x10000 {
+            let mut entries = Vec::new();
+            for i in 0..32usize {
+                let value = unsafe { *((rsp + i * 8) as *const usize) };
+                if value < 0x10000 {
+                    continue;
+                }
+                let text = describe_address(value);
+                if !text.starts_with("unknown") {
+                    entries.push(format!("{i}:{text}"));
+                }
+            }
+            if !entries.is_empty() {
+                write(Level::Fatal, &format!("STACK {}", entries.join(" ")));
+            }
+        }
+    }
     IN_HANDLER.with(|flag| flag.set(false));
     EXCEPTION_CONTINUE_SEARCH
 }
@@ -191,6 +219,34 @@ fn tick_count() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     COUNTER.fetch_add(1, Ordering::Relaxed)
+}
+
+fn describe_address(address: usize) -> String {
+    let mut path = [0u8; 260];
+    let mut module_name = String::from("unknown");
+    let mut module_base = 0usize;
+    unsafe {
+        use windows_sys::Win32::Foundation::HMODULE;
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameA, GetModuleHandleExA};
+        let mut handle: HMODULE = std::ptr::null_mut();
+        let flags = 0x0000_0004 | 0x0000_0002;
+        if GetModuleHandleExA(flags, address as *const u8, &mut handle) != 0 && !handle.is_null() {
+            module_base = handle as usize;
+            let length = GetModuleFileNameA(handle, path.as_mut_ptr(), path.len() as u32) as usize;
+            let end = length.min(path.len());
+            let text = String::from_utf8_lossy(&path[..end]);
+            module_name = text
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or("unknown")
+                .to_string();
+        }
+    }
+    if module_base == 0 {
+        format!("unknown+0x{address:X}")
+    } else {
+        format!("{module_name}+0x{:X}", address.wrapping_sub(module_base))
+    }
 }
 
 pub fn record_crash(code: u32, address: usize, accessed: usize, phase: &str) {

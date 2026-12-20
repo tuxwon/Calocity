@@ -14,6 +14,8 @@ use crate::settings;
 use crate::systems::{entities, frame_data, hitboxes, input, tracing};
 use crate::math::{calculate_angle, normalize_angles, Vector3};
 
+pub mod extras;
+
 pub const IN_ATTACK: usize = 1 << 0;
 pub const IN_JUMP: usize = 1 << 1;
 pub const IN_DUCK: usize = 1 << 2;
@@ -35,6 +37,7 @@ pub struct Ctx {
 static CTX: OnceLock<Mutex<Ctx>> = OnceLock::new();
 static FIRING_THIS_TICK: AtomicBool = AtomicBool::new(false);
 static AIR_STOP_THIS_COMMAND: AtomicBool = AtomicBool::new(false);
+static ZEUS_FIRED: AtomicBool = AtomicBool::new(false);
 
 fn ctx_slot() -> &'static Mutex<Ctx> {
     CTX.get_or_init(|| Mutex::new(Ctx::default()))
@@ -54,6 +57,14 @@ pub fn air_stop_this_command() -> bool {
 
 pub fn should_stop() -> bool {
     false
+}
+
+pub(super) fn set_firing() {
+    FIRING_THIS_TICK.store(true, Ordering::Relaxed);
+}
+
+pub(super) fn set_zeus_fired() {
+    ZEUS_FIRED.store(true, Ordering::Relaxed);
 }
 
 fn read<T: Copy>(address: usize) -> Option<T> {
@@ -229,7 +240,8 @@ pub fn scan_targets(local_pawn: usize, eye: &Vector3, view_angles: &Vector3) -> 
         if node == 0 {
             continue;
         }
-        let skeleton = crate::systems::bones::get_skeleton(pawn);
+        let skeleton = extras::lagcomp_skeleton(pawn)
+            .unwrap_or_else(|| crate::systems::bones::get_skeleton(pawn));
         let set = hitboxes::query(node, false);
         let mut best: Option<Target> = None;
         for entry in set.as_slice() {
@@ -272,7 +284,7 @@ fn group(weapon_type: u32) -> &'static settings::RageWeaponGroup {
     &settings::COMBAT.ragebot.groups[weapon_type_group(weapon_type)]
 }
 
-fn set_cmd_angles(cmd: *mut Usercmd, angles: Vector3) {
+pub(super) fn set_cmd_angles(cmd: *mut Usercmd, angles: Vector3) {
     if cmd.is_null() {
         return;
     }
@@ -293,7 +305,7 @@ fn set_cmd_angles(cmd: *mut Usercmd, angles: Vector3) {
     input::set_view_angles(angles);
 }
 
-fn set_attack(cmd: *mut Usercmd, pressed: bool) {
+pub(super) fn set_attack(cmd: *mut Usercmd, pressed: bool) {
     if cmd.is_null() {
         return;
     }
@@ -328,7 +340,7 @@ fn set_move(cmd: *mut Usercmd, forward: f32, left: f32) {
     base.set_leftmove(left);
 }
 
-fn can_shoot(ctx: &Ctx) -> bool {
+pub(super) fn can_shoot(ctx: &Ctx) -> bool {
     if ctx.weapon == 0 {
         return false;
     }
@@ -609,6 +621,19 @@ pub fn on_create_move(cmd: *mut Usercmd) {
     if cmd.is_null() {
         return;
     }
+    if ZEUS_FIRED.swap(false, Ordering::Relaxed)
+        && settings::COMBAT.zeusbot.drop_after.get()
+        && !crate::systems::local::is_in_deathmatch()
+    {
+        let address = crate::systems::function("engine_client_cmd");
+        let engine = crate::addresses::globals::get().source2engine_to_client;
+        if address != 0 && engine != 0 {
+            let call: unsafe extern "system" fn(usize, usize, *const i8, i32) =
+                unsafe { memory::as_fn(address) };
+            let command = b"drop ";
+            unsafe { call(engine, 0, command.as_ptr() as *const i8, 0x7ffef001) };
+        }
+    }
     update();
     let view_angles = input::get_view_angles();
     antiaim(cmd, view_angles);
@@ -620,8 +645,13 @@ pub fn on_post_movement(cmd: *mut Usercmd) {
         return;
     }
     let angle_now = input::get_view_angles();
+    extras::duckpeek(cmd);
+    extras::zeusbot(cmd);
+    extras::knifebot(cmd);
     rage(cmd, angle_now);
     legit(cmd, angle_now);
+    extras::quickpeek(cmd);
+    extras::double_tap::on_command(cmd);
     let ctx = ctx();
     if ctx.valid && settings::COMBAT.autos.scope.get() {
         let clip = read_or::<i32>(ctx.weapon + schema!("C_BasePlayerWeapon", "m_iClip1"), 1);
