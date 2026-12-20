@@ -14,7 +14,11 @@ pub fn register_events() -> bool {
 
 pub fn on_present() {
     if !super::rendering::fonts::initialized() {
-        return;
+        // Attempt a lazy init so the UI can recover if the first init failed.
+        let _ = super::rendering::fonts::initialize();
+        if !super::rendering::fonts::initialized() {
+            return;
+        }
     }
     super::rendering::xdraw::begin_frame(true);
     esp::draw();

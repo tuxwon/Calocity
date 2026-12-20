@@ -43,7 +43,7 @@ static LAST_ENTITY_REFRESH: AtomicU64 = AtomicU64::new(0);
 fn entity_refresh_due() -> bool {
     let now = ticks();
     let last = LAST_ENTITY_REFRESH.load(Ordering::Acquire);
-    if now.saturating_sub(last) < 2000 {
+    if now.saturating_sub(last) < 250 {
         return false;
     }
     LAST_ENTITY_REFRESH.store(now, Ordering::Release);

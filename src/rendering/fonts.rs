@@ -40,7 +40,7 @@ pub fn initialize() -> bool {
     fonts.inter_bold = to_ref(xdraw::load_font(INTER_BOLD, 16.0, 1024, 1024));
     fonts.menu = to_ref(xdraw::load_font(MUSEO_BOLD, 13.0, 1024, 1024));
     fonts.smallest_pixel7 = to_ref(xdraw::load_font(PIXEL7_SMALLEST, 10.5, 512, 512));
-    fonts.initialized = fonts.inter_bold.is_some() && fonts.menu.is_some() && fonts.smallest_pixel7.is_some();
+    fonts.initialized = fonts.menu.is_some();
     if fonts.initialized {
         if let Some(menu) = fonts.menu {
             xdraw::set_primary_font(menu as *const Font as *mut Font);
