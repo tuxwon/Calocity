@@ -36,7 +36,12 @@ fn handles() -> &'static Mutex<Vec<StrongHandle>> {
     HANDLES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+/// Loads every cham material once. Slots that already hold a material are
+/// kept, so a retry after a partial failure never duplicates StrongHandles.
 pub fn initialize() -> bool {
+    if LOADED.iter().all(|slot| slot.load(Ordering::Acquire) != 0) {
+        return true;
+    }
     let liquid = load(LIQUID, "materials/dev/liquid.vmat");
     let metallic = load(METALLIC, "materials/dev/metallic.vmat");
     let matte = load(MATTE, "materials/dev/matte.vmat");
@@ -57,7 +62,7 @@ pub fn initialize() -> bool {
     let distortion_ignorez = load(DISTORTION_IGNOREZ, "materials/dev/distortion_ignorez.vmat");
     let hologram_ignorez = load(HOLOGRAM_IGNOREZ, "materials/dev/hologram_ignorez.vmat");
 
-    let loaded = [
+    let fresh = [
         liquid,
         metallic,
         matte,
@@ -78,15 +83,17 @@ pub fn initialize() -> bool {
         distortion_ignorez,
         hologram_ignorez,
     ];
-    if loaded.contains(&0) {
-        // Any partial creation is kept referenced by `handles` until shutdown
-        // so the engine never frees a material still in its registry.
-        return false;
+    let mut complete = true;
+    for (index, value) in fresh.into_iter().enumerate() {
+        if value != 0 {
+            LOADED[index].store(value, Ordering::Release);
+        } else if LOADED[index].load(Ordering::Acquire) == 0 {
+            complete = false;
+        }
     }
-    for (index, value) in loaded.into_iter().enumerate() {
-        LOADED[index].store(value, Ordering::Release);
-    }
-    true
+    // Partial creations stay referenced by `handles` until shutdown so the
+    // engine never frees a material still in its registry.
+    complete
 }
 
 pub fn find(cham_id: i32) -> usize {
@@ -294,7 +301,9 @@ pub fn get_or_create_clone(src_mat: usize, clone_type: CloneType) -> usize {
     if src_mat == 0 {
         return 0;
     }
-    let key = (src_mat as u64) ^ ((clone_type as u64) << 48);
+    // Address bit 48 is part of canonical user-mode pointers, so the key
+    // cannot XOR the clone type into the pointer without collisions.
+    let key = (src_mat as u64) << 1 | (clone_type as u64 & 1);
     if let Some(&existing) = map()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -312,10 +321,14 @@ pub fn get_or_create_clone(src_mat: usize, clone_type: CloneType) -> usize {
     };
     let name = format!("materials/{prefix}_{src_mat:x}.vmat");
     let material = load(&kv, &name);
-    map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, material);
+    // A failed load is not cached; the next call retries instead of keeping
+    // a permanent zero entry for this material.
+    if material != 0 {
+        map()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, material);
+    }
     material
 }
 

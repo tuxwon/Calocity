@@ -189,15 +189,18 @@ pub fn rad_to_deg(radians: f32) -> f32 {
 }
 
 /// Wraps into (-180, 180] the way the game's angle normalization does.
+/// Uses one remainder instead of a loop, so huge or non-finite input cannot
+/// stall the caller.
 pub fn normalize_yaw(yaw: f32) -> f32 {
-    let mut out = yaw;
-    while out > 180.0 {
-        out -= 360.0;
+    if !yaw.is_finite() {
+        return 0.0;
     }
-    while out <= -180.0 {
-        out += 360.0;
+    let wrapped = (yaw + 180.0).rem_euclid(360.0) - 180.0;
+    if wrapped <= -180.0 {
+        wrapped + 360.0
+    } else {
+        wrapped
     }
-    out
 }
 
 pub fn normalize_angle(angle: &mut f32) {

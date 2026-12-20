@@ -1,10 +1,8 @@
 # Calocity
 
 Calocity is a Rust port of the Velocity CS2 internal cheat. It builds one
-64-bit Windows DLL and runs inside the game process.
-
-This is the first release. It builds and runs, but many feature modules are not
-finished yet. See [Status](#status) before you use it.
+64-bit Windows DLL and runs inside the game process. The game logic is written
+in Rust and mirrors the C++ reference in `calocityexample/project/`.
 
 ## Build
 
@@ -48,36 +46,35 @@ The log is written to:
 %TEMP%\calocity\calocity.log
 ```
 
-## What works
+## Features
 
-- D3D11 renderer: draw lists, three layers, font atlas, rounded shapes, blur
-  and SVG textures.
-- Menu with 7 tabs and live settings: Rage, Legit, Anti-Aim, Players, Skins,
-  Misc, World.
-- Watermark and keybind list.
-- Ragebot: FOV, hitchance, minimum damage, hitbox selection, visible-only aim.
-- Legitbot: smooth aim, FOV, recoil control, triggerbot.
-- Anti-aim: pitch, yaw base, jitter, spin, manual left/right.
-- ESP: bounding box, health bar, name, weapon, skeleton, info flags.
-- HUD: crosshair, scope overlay, velocity counter.
-- Bullet impacts, hit marker, hit and miss logs.
-- Camera FOV and aspect ratio.
-- Movement: bunnyhop, auto strafe, slow walk, edge jump/stop/bug, jump bug,
-  fast ladder, moonwalk.
-- Skin changer catalog and skin editor UI.
+- **Renderer**: D3D11 draw lists with three layers, font atlas, blur, rounded
+  shapes, SVG icons and an ImGui menu plus a built-in fallback menu.
+- **HUD**: watermark, keybind list, bomb timer, spectator list, crosshair,
+  scope overlay, velocity counter.
+- **Ragebot**: FOV, hitchance, minimum damage, hitbox selection, backtrack,
+  double tap, quick peek, duck peek, zeusbot, knifebot, auto buy.
+- **Legitbot**: smooth aim, FOV, recoil control, triggerbot.
+- **Anti-aim**: pitch, yaw base, modifiers (jitter, spin), manual left/right,
+  hide shots, avoid backstab, direction indicator.
+- **ESP**: bounding box, health bar, name, weapon, skeleton, info flags,
+  player and item chams, glow, ground-item labels.
+- **Skin changer**: skins, gloves, knives and agents.
+- **Movement**: bunnyhop, auto strafe, subtick strafer, test strafer, slow
+  walk, edge jump, edge stop, edge bug, jump bug, fast ladder, moonwalk.
+- **World**: skybox, fog, scene lighting, smoke removal, dynamic light,
+  weather and removals.
+- **Misc**: camera FOV, aspect ratio, thirdperson, viewmodel offset, reveal
+  radar, name changer and clantag, killfeed preservation, event logs.
 
 ## Status
 
-Not finished yet:
+Still missing or incomplete:
 
-- Chams and glow.
-- Full skin, glove, knife and agent writes to game items.
-- Backtrack, double tap, quick peek, duck peek, zeusbot, knifebot, auto buy.
-- Scene visuals, smoke removal, projectile trajectory, dlight, scoreboard
-  weapons.
-- Subtick strafer and test strafer.
-
-Do not use this build expecting these features to work.
+- Saving and loading settings to disk (the C++ `config` system has no Rust
+  equivalent yet).
+- Projectile trajectory overlay.
+- Some ragebot sub-features are simplified compared to the C++ source.
 
 ## Layout
 
@@ -89,17 +86,18 @@ src/
   hooking.rs        MinHook wrapper
   hooks.rs          game detours
   systems/          entities, local player, tracing, prediction, bones, view
-  rendering/        D3D11 renderer, theme, widgets, menu
+  rendering/        D3D11 renderer, theme, widgets, menus
   features/         combat, esp, misc, world, changer, movement
   settings.rs       live settings tree
-native/             font and SVG bridges
 tools/              signature table generator
 assets/fonts/       embedded font faces
+calocityexample/    C++ reference sources (read-only)
 ```
 
 ## Notes
 
-- The C++ reference in `project/` is read-only. Calocity never modifies it.
+- The C++ reference in `calocityexample/project/` is read-only. Calocity
+  never modifies it.
 - Settings are runtime atomics, so menu and game threads share them safely.
 - Entity and local-player updates are rate-limited to avoid frame stalls.
 

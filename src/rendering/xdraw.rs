@@ -452,13 +452,20 @@ fn grow_buffer(
     bind: D3D11_BIND_FLAG,
     device: &ID3D11Device,
 ) -> bool {
-    if required <= *capacity {
+    if required <= *capacity && buffer.is_some() {
         return true;
     }
-    *capacity = (*capacity * 2).max(required);
+    let wanted = (*capacity * 2).max(required);
     *buffer = None;
-    *buffer = create_buffer(device, *capacity, bind);
-    buffer.is_some()
+    let created = create_buffer(device, wanted, bind);
+    let ok = created.is_some();
+    *buffer = created;
+    // Capacity only grows after the allocation succeeded, so a failed
+    // allocation cannot make the next call skip the retry.
+    if ok {
+        *capacity = wanted;
+    }
+    ok
 }
 
 fn create_blur_textures(device: &ID3D11Device, w: i32, h: i32) {
@@ -570,6 +577,9 @@ fn run_blur_pass() {
     let mut orig_vp = D3D11_VIEWPORT::default();
     let mut count = 1u32;
     unsafe { context.RSGetViewports(&mut count, Some(&mut orig_vp)) };
+    if st.blur_chain.len() < K_BLUR_ITERATIONS {
+        return;
+    }
     let Some(rtv) = orig_rtv.clone() else { return };
     let resource = match unsafe { rtv.GetResource() } {
         Ok(resource) => resource,
@@ -603,18 +613,22 @@ fn run_blur_pass() {
         for i in 0..K_BLUR_ITERATIONS {
             let dst = &st.blur_chain[i];
             let (src_srv, src_w, src_h) = if i == 0 {
-                (
-                    st.blur_scene_srv.clone().unwrap(),
-                    st.blur_cached_w as f32,
-                    st.blur_cached_h as f32,
-                )
+                match st.blur_scene_srv.clone() {
+                    Some(srv) => (srv, st.blur_cached_w as f32, st.blur_cached_h as f32),
+                    None => break,
+                }
             } else {
                 let prev = &st.blur_chain[i - 1];
-                (prev.srv.clone().unwrap(), prev.w as f32, prev.h as f32)
+                match prev.srv.clone() {
+                    Some(srv) => (srv, prev.w as f32, prev.h as f32),
+                    None => break,
+                }
             };
             context.PSSetShaderResources(0, Some(&[None]));
             if let Some(dst_rtv) = &dst.rtv {
                 context.OMSetRenderTargets(Some(std::slice::from_ref(&Some(dst_rtv.clone()))), None);
+            } else {
+                break;
             }
             vp.Width = dst.w as f32;
             vp.Height = dst.h as f32;
@@ -636,6 +650,8 @@ fn run_blur_pass() {
             context.PSSetShaderResources(0, Some(&[None]));
             if let Some(dst_rtv) = &dst.rtv {
                 context.OMSetRenderTargets(Some(std::slice::from_ref(&Some(dst_rtv.clone()))), None);
+            } else {
+                break;
             }
             vp.Width = dst.w as f32;
             vp.Height = dst.h as f32;
@@ -2670,6 +2686,8 @@ pub fn shutdown() {
         st.font_stack.clear();
         st.primary_font = std::ptr::null_mut();
         st.blur_chain.clear();
+        st.blur_cached_w = 0;
+        st.blur_cached_h = 0;
         st.vb = None;
         st.ib = None;
         st.cb = None;

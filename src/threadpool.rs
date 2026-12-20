@@ -81,7 +81,9 @@ pub fn initialize() -> bool {
                         queues = signal.wait(queues).unwrap_or_else(|e| e.into_inner());
                     }
                 };
-                (task.work)();
+                // A panicking task must still mark itself done, otherwise a
+                // waiter on the game thread would spin forever.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task.work));
                 task.done.store(true, Ordering::Release);
             })
             .expect("calocity worker thread");

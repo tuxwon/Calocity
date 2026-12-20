@@ -102,6 +102,18 @@ fn tracked_pawn() -> &'static Mutex<usize> {
     PAWN.get_or_init(|| Mutex::new(0))
 }
 
+/// Knives keep their own tracked map. Sharing `list` with guns made the knife
+/// pass clear gun state every frame.
+fn knife_list() -> &'static Mutex<HashMap<u32, cosmetics::Tracked>> {
+    static KNIVES: OnceLock<Mutex<HashMap<u32, cosmetics::Tracked>>> = OnceLock::new();
+    KNIVES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn clear_tracked() {
+    list().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    knife_list().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 fn set_model(entity: usize, model: &str) {
     if model.is_empty() {
         return;
@@ -194,9 +206,7 @@ pub fn on_level_init() {
         load();
         let _ = LOADED.set(());
     }
-    if let Ok(mut list) = list().lock() {
-        list.clear();
-    }
+    clear_tracked();
     *tracked_pawn().lock().unwrap_or_else(|e| e.into_inner()) = 0;
     gloves_reset();
     agents_reset();
@@ -205,9 +215,7 @@ pub fn on_level_init() {
 pub fn on_frame_stage() {
     let local = systems::local::get();
     if !local.is_alive || local.pawn == 0 || local.controller == 0 {
-        if let Ok(mut list) = list().lock() {
-            list.clear();
-        }
+        clear_tracked();
         *tracked_pawn().lock().unwrap_or_else(|e| e.into_inner()) = 0;
         gloves_reset();
         agents_reset();
@@ -220,9 +228,7 @@ pub fn on_frame_stage() {
     {
         let mut tracked = tracked_pawn().lock().unwrap_or_else(|e| e.into_inner());
         if *tracked != pawn {
-            if let Ok(mut list) = list().lock() {
-                list.clear();
-            }
+            clear_tracked();
             *tracked = pawn;
         }
     }
@@ -391,7 +397,7 @@ mod knives {
                 break;
             }
         }
-        let mut list = list().lock().unwrap_or_else(|e| e.into_inner());
+        let mut list = knife_list().lock().unwrap_or_else(|e| e.into_inner());
         for handle in handles {
             let weapon = cosmetics::owned_weapon(pawn, handle);
             if weapon == 0 {

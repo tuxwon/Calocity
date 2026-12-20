@@ -285,7 +285,11 @@ fn group(weapon_type: u32) -> &'static settings::RageWeaponGroup {
 }
 
 pub(super) fn set_cmd_angles(cmd: *mut Usercmd, angles: Vector3) {
-    if cmd.is_null() {
+    if cmd.is_null()
+        || !angles.x.is_finite()
+        || !angles.y.is_finite()
+        || !angles.z.is_finite()
+    {
         return;
     }
     let cmd = unsafe { &mut *cmd };
@@ -300,7 +304,8 @@ pub(super) fn set_cmd_angles(cmd: *mut Usercmd, angles: Vector3) {
     }
     let msg = unsafe { &mut *ptr };
     msg.set_x(angles.x.clamp(-89.0, 89.0));
-    msg.set_y(angles.y);
+    // Remainder keeps yaw in [-180, 180] without a long loop on large inputs.
+    msg.set_y(angles.y - (angles.y / 360.0).round() * 360.0);
     msg.set_z(0.0);
     input::set_view_angles(angles);
 }
@@ -508,6 +513,97 @@ pub fn legit(cmd: *mut Usercmd, view_angles: Vector3) {
     }
 }
 
+/// Clamps an option value to a safe range, falling back when it is not finite.
+fn aa_bounded(value: f32, low: f32, high: f32, fallback: f32) -> f32 {
+    (if value.is_finite() { value } else { fallback }).clamp(low, high)
+}
+
+fn aa_command_index(command_number: i32) -> u32 {
+    (command_number.max(1) - 1) as u32
+}
+
+fn aa_phase(command_number: i32, interval: i32) -> u32 {
+    aa_command_index(command_number) / interval.clamp(1, 64) as u32
+}
+
+fn aa_pitch(aa: &settings::Antiaim, view_pitch: f32, command_number: i32) -> f32 {
+    match aa.pitch.get() {
+        settings::PITCH_DOWN => 89.0,
+        settings::PITCH_UP => -89.0,
+        settings::PITCH_ZERO => 0.0,
+        settings::PITCH_CUSTOM => aa_bounded(aa.custom_pitch.get(), -89.0, 89.0, 0.0),
+        settings::PITCH_JITTER => {
+            let first = aa_bounded(aa.pitch_jitter_min.get(), -89.0, 89.0, -89.0);
+            let second = aa_bounded(aa.pitch_jitter_max.get(), -89.0, 89.0, 89.0);
+            if aa_phase(command_number, aa.pitch_jitter_interval.get()) & 1 != 0 {
+                first.max(second)
+            } else {
+                first.min(second)
+            }
+        }
+        _ => aa_bounded(view_pitch, -89.0, 89.0, 0.0),
+    }
+}
+
+fn aa_yaw(aa: &settings::Antiaim, view_yaw: f32, command_number: i32, manual_side: i32) -> f32 {
+    let mut base = -180.0f32;
+    match aa.yaw_base.get() {
+        settings::YAW_FORWARD => base = 0.0,
+        settings::YAW_LEFT => base = 90.0,
+        settings::YAW_RIGHT => base = -90.0,
+        _ => {}
+    }
+    // Manual directions stay relative to the real view, regardless of yaw base.
+    if manual_side != 0 {
+        base = if manual_side < 0 { 90.0 } else { -90.0 };
+    }
+    let mut result = if view_yaw.is_finite() {
+        crate::math::normalize_yaw(view_yaw)
+    } else {
+        0.0
+    };
+    result += base + aa_bounded(aa.yaw_offset.get(), -180.0, 180.0, 0.0);
+    if aa.auto_yaw_adjust.get() {
+        result += aa_bounded(aa.roll_compensation.get(), -90.0, 90.0, 33.0);
+    }
+    if manual_side == 0 || !aa.static_manual.get() {
+        let block = aa_phase(command_number, aa.yaw_jitter_interval.get());
+        let range = aa_bounded(aa.yaw_jitter_range.get(), 0.0, 180.0, 30.0);
+        match aa.yaw_modifier.get() {
+            settings::YAW_MOD_CENTERED_JITTER => {
+                result += if block & 1 != 0 { range } else { -range };
+            }
+            settings::YAW_MOD_OFFSET_JITTER => {
+                result += if block & 1 != 0 { range } else { 0.0 };
+            }
+            settings::YAW_MOD_RANDOM_JITTER => {
+                // Stateless mixing keeps repeated edits of the same command identical.
+                let mut bits = block ^ 0x9e37_79b9;
+                bits ^= bits >> 16;
+                bits = bits.wrapping_mul(0x7feb_352d);
+                bits ^= bits >> 15;
+                bits = bits.wrapping_mul(0x846c_a68b);
+                bits ^= bits >> 16;
+                let unit = (bits & 0x00ff_ffff) as f32 / 16_777_215.0;
+                result += (unit * 2.0 - 1.0) * range;
+            }
+            settings::YAW_MOD_SPIN => {
+                let speed = aa_bounded(aa.spin_speed.get(), -720.0, 720.0, 180.0);
+                let angle = aa_command_index(command_number) as f64
+                    * crate::cstypes::TICK_INTERVAL as f64
+                    * speed as f64;
+                result += (angle - (angle / 360.0).round() * 360.0) as f32;
+            }
+            _ => {}
+        }
+    }
+    if result.is_finite() {
+        result - (result / 360.0).round() * 360.0
+    } else {
+        0.0
+    }
+}
+
 /// Anti-aim: pitch and yaw modification with movement correction.
 pub fn antiaim(cmd: *mut Usercmd, view_angles: Vector3) {
     let aa = &settings::COMBAT.antiaim;
@@ -522,58 +618,15 @@ pub fn antiaim(cmd: *mut Usercmd, view_angles: Vector3) {
         return;
     }
     let sequence = unsafe { (*(cmd as *const Usercmd)).command_number };
-    let pitch = match aa.pitch.get() {
-        settings::PITCH_DOWN => 89.0,
-        settings::PITCH_UP => -89.0,
-        settings::PITCH_ZERO => 0.0,
-        settings::PITCH_CUSTOM => aa.custom_pitch.get(),
-        settings::PITCH_JITTER => {
-            if sequence % aa.pitch_jitter_interval.get().max(1) == 0 {
-                aa.pitch_jitter_max.get()
-            } else {
-                aa.pitch_jitter_min.get()
-            }
-        }
-        _ => view_angles.x,
-    };
-    let base = match aa.yaw_base.get() {
-        settings::YAW_FORWARD => view_angles.y + 180.0,
-        settings::YAW_LEFT => view_angles.y + 90.0,
-        settings::YAW_RIGHT => view_angles.y - 90.0,
-        _ => view_angles.y + 180.0,
-    };
-    let mut yaw = base + aa.yaw_offset.get();
-    if aa.manual_left.get() {
-        yaw = view_angles.y + 90.0;
+    let manual_side = if aa.manual_left.get() {
+        -1
     } else if aa.manual_right.get() {
-        yaw = view_angles.y - 90.0;
-    }
-    match aa.yaw_modifier.get() {
-        settings::YAW_MOD_CENTERED_JITTER => {
-            let step = (sequence / aa.yaw_jitter_interval.get().max(1)) % 2;
-            yaw += if step == 0 {
-                aa.yaw_jitter_range.get()
-            } else {
-                -aa.yaw_jitter_range.get()
-            };
-        }
-        settings::YAW_MOD_OFFSET_JITTER => {
-            let step = (sequence / aa.yaw_jitter_interval.get().max(1)) % 2;
-            yaw += if step == 0 { aa.yaw_jitter_range.get() } else { 0.0 };
-        }
-        settings::YAW_MOD_RANDOM_JITTER => {
-            let hash = (sequence as u32).wrapping_mul(2654435761);
-            let unit = (hash >> 8) as f32 / 16_777_216.0;
-            yaw += (unit * 2.0 - 1.0) * aa.yaw_jitter_range.get();
-        }
-        settings::YAW_MOD_SPIN => {
-            yaw += sequence as f32 * aa.spin_speed.get() * 0.01;
-        }
-        _ => {}
-    }
-    if aa.avoid_backstab.get() && yaw.abs() > 175.0 {
-        yaw = view_angles.y + 180.0;
-    }
+        1
+    } else {
+        0
+    };
+    let pitch = aa_pitch(aa, view_angles.x, sequence);
+    let yaw = aa_yaw(aa, view_angles.y, sequence, manual_side);
     let mut angles = Vector3::new(pitch, yaw, 0.0);
     normalize_angles(&mut angles);
     // Correct the movement so inputs stay relative to the original view.

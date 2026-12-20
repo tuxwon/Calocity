@@ -105,7 +105,31 @@ impl EngineCvar {
     }
 
     pub fn find_by_name(&self, name: &str) -> Option<usize> {
-        self.find(fnv1a_hash(name))
+        // Compare the full name, not only its hash, so a hash collision can
+        // never hand back the wrong cvar object.
+        let capacity = self.allocation_count & CAPACITY_MASK;
+        if self.head != INVALID_INDEX && (self.container == 0 || capacity == 0) {
+            return None;
+        }
+        let mut current = self.head;
+        let mut visited = 0usize;
+        while current != INVALID_INDEX && visited < capacity as usize {
+            if current >= capacity {
+                return None;
+            }
+            let entry = self.entry(current)?;
+            if entry.cvar != 0 {
+                let name_ptr = safe_read::<usize>(entry.cvar)?;
+                if let Some(cvar_name) = crate::memory::try_read_string(name_ptr, 256) {
+                    if cvar_name == name {
+                        return Some(entry.cvar);
+                    }
+                }
+            }
+            current = entry.next_index;
+            visited += 1;
+        }
+        None
     }
 
     pub fn unlock_all(&self) -> bool {
@@ -131,7 +155,8 @@ impl EngineCvar {
                 let Some(flags) = safe_read::<u64>(flags_address) else {
                     return false;
                 };
-                if !safe_write(flags_address, &(flags & !restriction_mask)) {
+                let unlocked = flags & !restriction_mask;
+                if unlocked != flags && !safe_write(flags_address, &unlocked) {
                     return false;
                 }
             }

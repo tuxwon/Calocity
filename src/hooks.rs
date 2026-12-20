@@ -243,6 +243,9 @@ unsafe extern "system" fn create_move_detour(thisptr: usize, slot_index: i32, ac
 
 unsafe extern "system" fn frame_stage_detour(thisptr: usize, stage: i32) {
     let trampoline = FRAME_STAGE_TRAMPOLINE.load(Ordering::Acquire);
+    if trampoline == 0 {
+        return;
+    }
     if !is_ready() {
         let original: FrameStageFn = unsafe { memory::as_fn(trampoline) };
         unsafe { original(thisptr, stage) };
@@ -255,6 +258,7 @@ unsafe extern "system" fn frame_stage_detour(thisptr: usize, stage: i32) {
             entities::force_update();
         }
         crate::features::combat::extras::update_records();
+        crate::settings::process_binds();
     }
     if stage == 6 {
         crate::features::world::dlight::on_frame_stage();
@@ -402,7 +406,6 @@ pub fn shutdown() {
         (&RENDER_VIEW, &RENDER_VIEW_TRAMPOLINE),
         (&OVERRIDE_VIEW, &OVERRIDE_VIEW_TRAMPOLINE),
     ] {
-        let _ = &trampoline;
         if let Some(hook) = lock.get() {
             hook.lock().unwrap_or_else(|e| e.into_inner()).reset();
             trampoline.store(0, Ordering::Release);

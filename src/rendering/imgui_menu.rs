@@ -5,9 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use imgui::{
-    ColorEdit, Condition, Context, FontSource, InputText, Slider, TreeNodeFlags, Ui, Window,
-};
+use imgui::{ColorEdit, Condition, Context, FontSource, Slider, TreeNodeFlags, Ui, Window};
 use imgui_dx11_renderer::Renderer;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 

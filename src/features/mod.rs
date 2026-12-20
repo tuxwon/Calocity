@@ -40,4 +40,6 @@ pub fn on_level_init() {
     misc::on_level_init();
     world::on_level_init();
     changer::on_level_init();
+    esp::chams::on_level_init();
+    super::rendering::widgets::on_level_init();
 }

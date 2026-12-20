@@ -308,7 +308,8 @@ pub fn try_read_string(address: usize, max_length: usize) -> Option<String> {
         out.push(byte);
         offset += 1;
     }
-    Some(unsafe { String::from_utf8_unchecked(out) })
+    // Game strings are not guaranteed UTF-8; unchecked conversion is UB.
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 pub fn read_string(address: usize, max_length: usize) -> String {

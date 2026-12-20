@@ -52,10 +52,17 @@ pub mod prologues {
 
     pub fn add(target: usize, bytes: &[u8], length: usize) {
         let mut hooks = registry().lock().unwrap_or_else(|e| e.into_inner());
-        hooks.push(HookInfo {
+        let info = HookInfo {
             target,
             bytes: bytes[..length.min(bytes.len())].to_vec(),
-        });
+        };
+        // Re-hooking the same target replaces its prologue instead of adding
+        // a duplicate record that could never be released.
+        if let Some(existing) = hooks.iter_mut().find(|hook| hook.target == target) {
+            *existing = info;
+        } else {
+            hooks.push(info);
+        }
     }
 
     pub fn get(address: usize) -> Option<HookInfo> {
@@ -63,7 +70,8 @@ pub mod prologues {
         hooks
             .iter()
             .find(|hook| {
-                address >= hook.target && address < hook.target + hook.bytes.len()
+                address >= hook.target
+                    && address < hook.target.saturating_add(hook.bytes.len())
             })
             .cloned()
     }

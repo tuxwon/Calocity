@@ -175,9 +175,17 @@ fn network_server_tick() -> i32 {
     memory::safe_read::<i32>(tick_state + 892).unwrap_or(0)
 }
 
+static MAP_NAME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Clears the cached map name so the next watermark reads it for the new map.
+pub fn on_level_init() {
+    if let Ok(mut guard) = MAP_NAME.lock() {
+        guard.clear();
+    }
+}
+
 fn map_name() -> String {
-    static MAP: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-    let cached = MAP.lock().map(|m| m.clone()).unwrap_or_default();
+    let cached = MAP_NAME.lock().map(|m| m.clone()).unwrap_or_default();
     if !cached.is_empty() {
         return cached;
     }
@@ -191,7 +199,7 @@ fn map_name() -> String {
         .trim_start_matches("maps/")
         .trim_end_matches(".vpk")
         .to_owned();
-    if let Ok(mut guard) = MAP.lock() {
+    if let Ok(mut guard) = MAP_NAME.lock() {
         *guard = name.clone();
     }
     name
@@ -253,24 +261,20 @@ fn keybinds() {
     theme::list_panel(dl, 14.0, y, w, "Keybinds", &rows, 1.0);
 }
 
+const GROUP_NAMES: [&str; 6] = ["Pistol", "SMG", "Rifle", "Shotgun", "Sniper", "LMG"];
+
 fn collect_active_binds() -> Vec<(&'static str, i32)> {
     let mut out = Vec::new();
     let mut add = |name: &'static str, b: &settings::Bound| {
-        if b.is_active() {
+        // Always-mode settings have no key to display.
+        if b.key.mode() != settings::BIND_ALWAYS && b.is_active() {
             out.push((name, b.key.mode()));
         }
     };
     let combat = &*settings::COMBAT;
     for (i, g) in combat.ragebot.groups.iter().enumerate() {
-        let label = match i {
-            0 => "Pistol damage",
-            1 => "Heavy pistol damage",
-            2 => "SMG damage",
-            3 => "Rifle damage",
-            4 => "Shotgun damage",
-            _ => "Sniper damage",
-        };
-        add(label, &g.min_damage_override);
+        let _ = i;
+        add("Min damage override", &g.min_damage_override);
         add("Hitchance override", &g.hitchance_override);
     }
     add("Anti-aim left", &combat.antiaim.manual_left);
@@ -278,17 +282,11 @@ fn collect_active_binds() -> Vec<(&'static str, i32)> {
     add("Quick peek", &combat.quickpeek.enabled);
     add("Duck peek", &combat.duckpeek.enabled);
     for (i, g) in combat.legitbot.groups.iter().enumerate() {
-        let label = match i {
-            0 => "Legit aimbot pistol",
-            1 => "Legit aimbot heavy",
-            2 => "Legit aimbot SMG",
-            3 => "Legit aimbot rifle",
-            4 => "Legit aimbot shotgun",
-            _ => "Legit aimbot sniper",
-        };
-        add(label, &g.aimbot);
+        let _ = GROUP_NAMES.get(i);
+        add("Legit aimbot", &g.aimbot);
         add("Triggerbot", &g.triggerbot);
     }
+    add("Thirdperson", &settings::MISC.camera.thirdperson);
     let mv = &*settings::MOVEMENT;
     add("Slow walk", &mv.slowwalk);
     add("Edge jump", &mv.edgejump);

@@ -35,9 +35,10 @@ fn add_overlay_material(material: usize) {
     list.push(material);
 }
 
-fn is_overlay_material(material: usize) -> bool {
-    let list = overlay_materials().lock().unwrap_or_else(|e| e.into_inner());
-    list.contains(&material)
+/// Drops overlay material references from the previous level so stale
+/// material pointers are never matched against new primitives.
+pub fn on_level_init() {
+    overlay_materials().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 #[derive(Clone, Copy, Default)]
@@ -394,11 +395,14 @@ pub fn on_sort_primitives(entries: usize, count: u32) {
     if entries == 0 || count == 0 || count > (1 << 20) {
         return;
     }
-    if overlay_materials().lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
-        return;
-    }
     let total = count as usize;
     if total <= 1 {
+        return;
+    }
+    // Hold the overlay set once for the whole pass instead of locking per
+    // primitive (this runs on every scene sort).
+    let overlay_set = overlay_materials().lock().unwrap_or_else(|e| e.into_inner());
+    if overlay_set.is_empty() {
         return;
     }
     let mut normal = Vec::with_capacity(total);
@@ -411,12 +415,13 @@ pub fn on_sort_primitives(entries: usize, count: u32) {
         let Some(bytes) = memory::safe_read::<[u8; PRIMITIVE_SIZE]>(primitive) else {
             return;
         };
-        if is_overlay_material(material) {
+        if overlay_set.contains(&material) {
             overlay.push(bytes);
         } else {
             normal.push(bytes);
         }
     }
+    drop(overlay_set);
     if overlay.is_empty() || overlay.len() == total {
         return;
     }

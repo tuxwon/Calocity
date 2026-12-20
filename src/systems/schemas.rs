@@ -67,35 +67,7 @@ pub fn lookup(class_name: &str, field_hash: u32) -> u32 {
     if scope == 0 {
         return 0;
     }
-    let info = class_info(scope, class_name);
-    if info == 0 {
-        return 0;
-    }
-    let Some(fields) = memory::safe_read::<usize>(info + CLASS_FIELD_ARRAY) else {
-        return 0;
-    };
-    let Some(count) = memory::safe_read::<u16>(info + CLASS_FIELD_COUNT) else {
-        return 0;
-    };
-    if fields == 0 || count == 0 || count > MAX_FIELDS {
-        return 0;
-    }
-    for index in 0..count as usize {
-        let field = fields + index * FIELD_STRIDE;
-        let Some(name_ptr) = memory::safe_read::<usize>(field) else {
-            continue;
-        };
-        if name_ptr == 0 {
-            continue;
-        }
-        let Some(field_name) = memory::try_read_string(name_ptr, 128) else {
-            continue;
-        };
-        if fnv1a_hash(&field_name) == field_hash {
-            return memory::safe_read::<u32>(field + FIELD_OFFSET).unwrap_or(0);
-        }
-    }
-    0
+    lookup_with_scope(scope, class_name, field_hash)
 }
 
 /// Cached offset for a class/field pair. Returns 0 when the field is missing.

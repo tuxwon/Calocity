@@ -28,22 +28,11 @@ fn player_name(controller: usize) -> String {
     if pointer == 0 {
         return String::new();
     }
-    let mut bytes = [0u8; 64];
-    if !read_bytes(pointer, &mut bytes) {
-        return String::new();
-    }
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).trim().to_owned()
-}
-
-fn read_bytes(address: usize, out: &mut [u8]) -> bool {
-    if address == 0 {
-        return false;
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(address as *const u8, out.as_mut_ptr(), out.len());
-    }
-    true
+    // try_read_string probes each page so a bad name pointer cannot fault.
+    memory::try_read_string(pointer, 63)
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
 }
 
 fn weapon_name(item_def: u16) -> &'static str {
@@ -241,6 +230,326 @@ pub fn draw() {
             draw_flags(dl, &bbox, controller, pawn, &overlay.info_flags, bbox.center());
         }
     }
+    draw_items();
+    draw_other();
+}
+
+/// Bomb timer and spectator list panels.
+fn draw_other() {
+    let other = &settings::ESP.other;
+    if !other.bomb_timer.get() && !other.spectator_list.get() {
+        return;
+    }
+    let snapshot = local::get();
+    if !snapshot.is_valid() || !entities::exists(snapshot.view_controller()) {
+        return;
+    }
+    let dl = xdraw::get(xdraw::Layer::Middle);
+    let _scope = theme::FontScope::new();
+    if other.bomb_timer.get() {
+        draw_bomb(dl, &snapshot);
+    }
+    if other.spectator_list.get() {
+        draw_spectators(dl, &snapshot);
+    }
+}
+
+fn draw_bomb(dl: &mut xdraw::DrawList, snapshot: &local::Snapshot) {
+    let globals = crate::addresses::globals::get();
+    let planted = read::<usize>(globals.planted_c4).unwrap_or(0);
+    if planted == 0 || crate::systems::global_vars() == 0 {
+        return;
+    }
+    let current_time = crate::systems::cur_time();
+    let blow_time = read::<f32>(planted + schema!("C_PlantedC4", "m_flC4Blow")).unwrap_or(0.0);
+    let defused = read::<bool>(planted + schema!("C_PlantedC4", "m_bBombDefused")).unwrap_or(false);
+    if defused {
+        return;
+    }
+    let has_exploded = read::<bool>(planted + schema!("C_PlantedC4", "m_bHasExploded")).unwrap_or(false);
+    let time_remaining = blow_time - current_time;
+    let is_exploding = has_exploded || time_remaining <= 0.0;
+    if is_exploding && time_remaining < -2.0 {
+        return;
+    }
+    let site = read::<i32>(planted + schema!("C_PlantedC4", "m_nBombSite")).unwrap_or(0);
+    let being_defused = read::<bool>(planted + schema!("C_PlantedC4", "m_bBeingDefused")).unwrap_or(false);
+    let view_pawn = snapshot.view_pawn();
+    let mut damage = 0.0f32;
+    if view_pawn != 0 {
+        let c4_node = read::<usize>(planted + schema!("C_BaseEntity", "m_pGameSceneNode")).unwrap_or(0);
+        let pawn_node = read::<usize>(view_pawn + schema!("C_BaseEntity", "m_pGameSceneNode")).unwrap_or(0);
+        if c4_node != 0 && pawn_node != 0 {
+            let c4_origin = read::<crate::math::Vector3>(
+                c4_node + schema!("CGameSceneNode", "m_vecAbsOrigin"),
+            )
+            .unwrap_or_default();
+            let pawn_origin = read::<crate::math::Vector3>(
+                pawn_node + schema!("CGameSceneNode", "m_vecAbsOrigin"),
+            )
+            .unwrap_or_default();
+            let distance = (c4_origin - pawn_origin).length();
+            let sigma = 2275.0f32 / 3.0;
+            damage = 650.0 * (-(distance * distance) / (2.0 * sigma * sigma)).exp();
+            let armor = read::<i32>(view_pawn + schema!("C_CSPlayerPawn", "m_ArmorValue")).unwrap_or(0);
+            if armor > 0 {
+                let armor_absorbed = damage * 0.5;
+                let mut armor_cost = (damage - armor_absorbed) * 0.5;
+                if armor_cost > armor as f32 {
+                    armor_cost = armor as f32 * 2.0;
+                    damage -= armor_cost;
+                } else {
+                    damage = armor_absorbed;
+                }
+            }
+            damage = damage.floor();
+        }
+    }
+    let damage = damage as i32;
+    let health = if view_pawn != 0 {
+        read::<i32>(view_pawn + schema!("C_BaseEntity", "m_iHealth")).unwrap_or(0)
+    } else {
+        0
+    };
+    let lethal = damage >= health;
+    let danger = Color::rgba(232, 126, 146, 255);
+    let mut damage_row = theme::Row::new("Damage", format!("-{damage} HP{}", if lethal { " (lethal)" } else { "" }));
+    if lethal {
+        damage_row.value_color = danger;
+    }
+    let (label, value_col) = if is_exploding {
+        ("Exploding", danger)
+    } else if being_defused {
+        ("Defusing", theme::COL_ACCENT)
+    } else {
+        ("Explosion", theme::COL_ACCENT)
+    };
+    let mut timer_row = theme::Row::new(label, format!("{:.1}s", time_remaining.max(0.0)));
+    timer_row.value_color = value_col;
+    let rows = [damage_row, timer_row];
+    let title = if site == 0 { "Bomb A" } else { "Bomb B" };
+    let (sw, _) = xdraw::viewport_size();
+    let width = theme::list_width(title, &rows, 210.0, 420.0);
+    theme::list_panel(
+        dl,
+        ((sw as f32 - width) * 0.5).floor(),
+        175.0,
+        width,
+        title,
+        &rows,
+        1.0,
+    );
+}
+
+fn draw_spectators(dl: &mut xdraw::DrawList, snapshot: &local::Snapshot) {
+    let game_rules = read::<usize>(crate::addresses::globals::get().game_rules).unwrap_or(0);
+    if game_rules == 0 {
+        return;
+    }
+    let phase = read::<i32>(game_rules + schema!("C_CSGameRules", "m_gamePhase")).unwrap_or(0);
+    if phase >= 4 {
+        return;
+    }
+    let view_pawn = snapshot.view_pawn();
+    if view_pawn == 0 {
+        return;
+    }
+    let view_controller = snapshot.view_controller();
+    let mut rows: Vec<theme::Row> = Vec::new();
+    for cached in entities::by_type(entities::EntityType::Player) {
+        let controller = cached.pointer;
+        if controller == 0 || controller == view_controller || controller == snapshot.controller {
+            continue;
+        }
+        let alive = read::<bool>(controller + schema!("CCSPlayerController", "m_bPawnIsAlive"))
+            .unwrap_or(false);
+        if alive {
+            continue;
+        }
+        let obs_handle = read::<u32>(controller + schema!("CCSPlayerController", "m_hObserverPawn"))
+            .unwrap_or(0);
+        if obs_handle == 0 || obs_handle == u32::MAX {
+            continue;
+        }
+        let obs_pawn = entities::lookup(obs_handle);
+        if obs_pawn == 0 {
+            continue;
+        }
+        let services = read::<usize>(obs_pawn + schema!("C_BasePlayerPawn", "m_pObserverServices"))
+            .unwrap_or(0);
+        if services == 0 || services >> 48 != 0 {
+            continue;
+        }
+        let target_handle = read::<u32>(
+            services + schema!("CPlayer_ObserverServices", "m_hObserverTarget"),
+        )
+        .unwrap_or(0);
+        if target_handle == 0 || entities::lookup(target_handle) != view_pawn {
+            continue;
+        }
+        let name_ptr = read::<usize>(controller + schema!("CCSPlayerController", "m_sSanitizedPlayerName"))
+            .unwrap_or(0);
+        if name_ptr == 0 {
+            continue;
+        }
+        let name = memory::try_read_string(name_ptr, 127)
+            .unwrap_or_default()
+            .to_lowercase();
+        if name.is_empty() {
+            continue;
+        }
+        rows.push(theme::Row::new(name, String::new()));
+        if rows.len() >= 32 {
+            break;
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    let (sw, sh) = xdraw::viewport_size();
+    let width = theme::list_width("Spectators", &rows, 180.0, 360.0);
+    let height = theme::list_height(rows.len());
+    theme::list_panel(
+        dl,
+        sw as f32 - width - 14.0,
+        ((sh as f32 - height) * 0.5).floor(),
+        width,
+        "Spectators",
+        &rows,
+        1.0,
+    );
+}
+
+/// Ground-item labels: icon and/or weapon name by distance.
+fn draw_items() {
+    let overlay = &settings::ESP.item.overlay;
+    if !overlay.enabled.get() {
+        return;
+    }
+    let dl = xdraw::get(xdraw::Layer::Middle);
+    let eye = crate::features::combat::eye_position(local::get().view_pawn());
+    for item in entities::by_type(entities::EntityType::Item) {
+        let entity = item.pointer;
+        if entity == 0 {
+            continue;
+        }
+        let owner = read::<u32>(entity + schema!("C_BaseEntity", "m_hOwnerEntity")).unwrap_or(0);
+        if owner != 0 && owner != u32::MAX {
+            continue;
+        }
+        let node = read::<usize>(entity + schema!("C_BaseEntity", "m_pGameSceneNode"))
+            .unwrap_or(0);
+        if node == 0 {
+            continue;
+        }
+        if read::<bool>(node + schema!("CGameSceneNode", "m_bDormant")).unwrap_or(false) {
+            continue;
+        }
+        let Some(group) = item_group(item.schema_hash) else {
+            continue;
+        };
+        if !overlay.is_active(group) {
+            continue;
+        }
+        let origin = read::<crate::math::Vector3>(
+            node + schema!("CGameSceneNode", "m_vecAbsOrigin"),
+        )
+        .unwrap_or_default();
+        let distance = eye.distance(origin) * 0.01905;
+        let cfg = overlay.group(group);
+        if distance > cfg.max_distance.get() {
+            continue;
+        }
+        let screen = view::project(&origin);
+        if !view::projection_valid(&screen) {
+            continue;
+        }
+        let display = cfg.display.get();
+        let show_icon = display == settings::DISPLAY_ICON
+            || display == settings::DISPLAY_TEXT_AND_ICON;
+        let show_text = display == settings::DISPLAY_TEXT
+            || display == settings::DISPLAY_TEXT_AND_ICON;
+        let mut y = screen.y;
+        if show_icon {
+            if let Some(icon) = crate::systems::icons::get_by_hash(item.schema_hash, 0.35) {
+                let iw = icon.width as f32;
+                let ih = icon.height as f32;
+                let ix = (screen.x - iw * 0.5).floor();
+                let iy = y.floor();
+                let outline = Color::rgba(0, 0, 0, 255);
+                dl.image(ix - 1.0, iy, iw, ih, &icon.texture, outline);
+                dl.image(ix + 1.0, iy, iw, ih, &icon.texture, outline);
+                dl.image(ix, iy - 1.0, iw, ih, &icon.texture, outline);
+                dl.image(ix, iy + 1.0, iw, ih, &icon.texture, outline);
+                let c = cfg.icon_color.get();
+                dl.image(
+                    ix,
+                    iy,
+                    iw,
+                    ih,
+                    &icon.texture,
+                    Color::rgba(c[0], c[1], c[2], c[3]),
+                );
+                y += ih + 1.0;
+            }
+        }
+        if show_text {
+            let name = read::<usize>(entity + schema!("C_BaseEntity", "m_nSubclassID"))
+                .and_then(|subclass| {
+                    read::<usize>(subclass + 0x8)
+                        .and_then(|vdata| read::<usize>(vdata + schema!("CCSWeaponBaseVData", "m_szName")))
+                })
+                .and_then(|pointer| memory::try_read_string(pointer, 64))
+                .map(|name| name.strip_prefix("weapon_").unwrap_or(&name).to_owned())
+                .unwrap_or_default();
+            if !name.is_empty() {
+                let (tw, _) = xdraw::measure_text(&name);
+                let c = cfg.text_color.get();
+                dl.text(
+                    (screen.x - tw * 0.5).floor(),
+                    y.floor(),
+                    &name,
+                    Color::rgba(c[0], c[1], c[2], c[3]),
+                );
+            }
+        }
+    }
+}
+
+fn item_group(schema_hash: u32) -> Option<usize> {
+    const GROUPS: [&[&str]; 6] = [
+        &[
+            "C_DEagle", "C_WeaponElite", "C_WeaponFiveSeven", "C_WeaponGlock",
+            "C_WeaponHKP2000", "C_WeaponUSPSilencer", "C_WeaponP250", "C_WeaponCZ75a",
+            "C_WeaponTec9", "C_WeaponRevolver",
+        ],
+        &[
+            "C_WeaponMAC10", "C_WeaponMP5SD", "C_WeaponMP7", "C_WeaponMP9",
+            "C_WeaponBizon", "C_WeaponP90", "C_WeaponUMP45",
+        ],
+        &[
+            "C_AK47", "C_WeaponM4A1", "C_WeaponM4A1Silencer", "C_WeaponAug",
+            "C_WeaponFamas", "C_WeaponGalilAR", "C_WeaponSG556",
+        ],
+        &[
+            "C_WeaponNOVA", "C_WeaponSawedoff", "C_WeaponXM1014", "C_WeaponMag7",
+        ],
+        &[
+            "C_WeaponAWP", "C_WeaponG3SG1", "C_WeaponSCAR20", "C_WeaponSSG08",
+            "C_WeaponM249", "C_WeaponNegev",
+        ],
+        &[
+            "C_HEGrenade", "C_Flashbang", "C_SmokeGrenade", "C_MolotovGrenade",
+            "C_IncendiaryGrenade", "C_DecoyGrenade", "C_C4", "C_WeaponTaser",
+            "C_Item_Healthshot", "C_Knife",
+        ],
+    ];
+    for (index, names) in GROUPS.iter().enumerate() {
+        if names.iter().any(|name| crate::interfaces::fnv1a_hash(name) == schema_hash) {
+            return Some(index);
+        }
+    }
+    None
 }
 
 fn draw_box(

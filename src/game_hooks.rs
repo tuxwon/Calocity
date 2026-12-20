@@ -400,6 +400,7 @@ unsafe extern "system" fn draw_legs_detour(
 
 unsafe extern "system" fn level_initialization_detour(a1: usize, new_map: *const i8) -> usize {
     crate::features::combat::extras::on_level_init();
+    crate::features::on_level_init();
     world::reset_skybox_state();
     let trampoline = LEVEL_INITIALIZATION.trampoline();
     if trampoline == 0 {
@@ -413,6 +414,7 @@ unsafe extern "system" fn level_initialization_detour(a1: usize, new_map: *const
 unsafe extern "system" fn level_shutdown_detour(a1: usize) -> usize {
     crate::features::combat::extras::on_level_init();
     world::dlight::on_level_shutdown();
+    world::weather::release();
     let trampoline = LEVEL_SHUTDOWN.trampoline();
     if trampoline == 0 {
         return 0;

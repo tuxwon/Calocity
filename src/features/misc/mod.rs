@@ -112,32 +112,371 @@ fn apply_removals() {
     crate::systems::cvar_set_bool("cl_disable_ragdolls", removals.legs.get());
 }
 
+const VIEW_SETUP_EYE_POSITION: usize = 0x4a0;
+const VIEW_SETUP_VIEW_FOV: usize = 0x498;
+const VIEW_SETUP_RECOIL_ANGLES: usize = 0x4b8;
+const VIEW_SETUP_ASPECT_RATIO: usize = 0x4d4;
+const VIEW_SETUP_VIEW_FLAGS: usize = 0x551;
+const VIEW_FLAG_EXPLICIT_ASPECT_RATIO: u8 = 1 << 1;
+
+fn scale_horizontal_fov(fov: f32, aspect_ratio: f32) -> f32 {
+    let to_half_radians = std::f32::consts::PI / 360.0;
+    let to_degrees = 360.0 / std::f32::consts::PI;
+    ((fov * to_half_radians).tan() * aspect_ratio * 0.75).atan() * to_degrees
+}
+
+#[derive(Default)]
+struct CameraCache {
+    scoped: bool,
+    target_fov: f32,
+    sensitivity: f32,
+}
+
+fn camera_cache() -> &'static Mutex<CameraCache> {
+    static CACHE: OnceLock<Mutex<CameraCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(CameraCache::default()))
+}
+
+fn update_fov_sensitivity(camera: &settings::Camera, local_pawn: usize) {
+    if !camera.change_fov.get() || local_pawn == 0 {
+        return;
+    }
+    let scoped = memory::safe_read::<bool>(
+        local_pawn + crate::schema!("C_CSPlayerPawn", "m_bIsScoped"),
+    )
+    .unwrap_or(false);
+    let target_fov = if scoped && camera.scoped_fov_override.get() {
+        camera.scoped_fov.get()
+    } else {
+        camera.fov.get()
+    };
+    let offset = crate::schema!("C_BasePlayerPawn", "m_flFOVSensitivityAdjust");
+    let mut cache = camera_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if scoped == cache.scoped && target_fov == cache.target_fov && cache.sensitivity >= 0.0 {
+        let current = memory::safe_read::<f32>(local_pawn + offset).unwrap_or(cache.sensitivity);
+        if (current - cache.sensitivity).abs() < 0.0001 {
+            return;
+        }
+    }
+    let ratio = crate::systems::cvar_f32("zoom_sensitivity_ratio").unwrap_or(1.0);
+    let desired = ratio * (target_fov / 90.0);
+    cache.scoped = scoped;
+    cache.target_fov = target_fov;
+    cache.sensitivity = desired;
+    if desired.is_finite() {
+        memory::write(local_pawn + offset, desired);
+    }
+}
+
+fn do_thirdperson(view_setup: usize, pawn: usize) {
+    let camera = &settings::MISC.camera;
+    if !camera.thirdperson.is_active() {
+        return;
+    }
+    let node = memory::safe_read::<usize>(pawn + crate::schema!("C_BaseEntity", "m_pGameSceneNode"))
+        .unwrap_or(0);
+    if node == 0 {
+        return;
+    }
+    let origin = memory::safe_read::<Vector3>(
+        node + crate::schema!("CGameSceneNode", "m_vecAbsOrigin"),
+    )
+    .unwrap_or_default();
+    let view_offset = memory::safe_read::<Vector3>(
+        pawn + crate::schema!("C_BaseModelEntity", "m_vecViewOffset"),
+    )
+    .unwrap_or_default();
+    let eye = origin + view_offset;
+    let angles = crate::systems::input::get_camera_angles();
+    let mut forward = Vector3::default();
+    crate::math::angle_vectors_left(&angles, Some(&mut forward), None, None);
+    let mut target = eye - forward * camera.thirdperson_distance.get();
+    let size = camera.thirdperson_hull_size.get().max(0.0);
+    let hull = Vector3::new(-size, -size, -size);
+    if let Some(filter) = crate::systems::tracing::make_filter(pawn, crate::systems::tracing::MASK_ALL, 0, 7) {
+        let result = crate::systems::tracing::trace_hull(&eye, &target, &hull, &hull, &filter);
+        if result.fraction < 1.0 {
+            let world = crate::systems::entities::get_by_index(0);
+            if world != 0 && result.hit_entity == world {
+                target = eye + (target - eye) * result.fraction;
+            }
+        }
+    }
+    memory::write(view_setup + VIEW_SETUP_EYE_POSITION, target);
+}
+
 /// Camera override values applied from the override_view detour.
 pub fn apply_camera(view_setup: usize) {
     if view_setup == 0 {
         return;
     }
+    let snapshot = local::get();
+    let can_view = snapshot.is_alive
+        && !local::is_in_cinematic()
+        && snapshot.team >= 2
+        && snapshot.pawn != 0;
     let camera = &settings::MISC.camera;
-    if camera.change_fov.get() {
-        // CViewSetup::fov is at 0x18 in CS2.
-        if memory::safe_read::<f32>(view_setup + 0x18).is_some() {
-            let mut target = camera.fov.get();
-            let snapshot = local::get();
-            let scoped = snapshot.pawn != 0
-                && memory::safe_read::<bool>(
-                    snapshot.pawn + crate::schema!("C_CSPlayerPawn", "m_bIsScoped"),
-                )
-                .unwrap_or(false);
-            if scoped && camera.scoped_fov_override.get() {
-                target = camera.scoped_fov.get();
-            }
-            if camera.change_aspect_ratio.get()
-                && memory::safe_read::<f32>(view_setup + 0x20).is_some() {
-                    memory::write(view_setup + 0x20, camera.aspect_ratio.get());
-                }
-            memory::write(view_setup + 0x18, target);
+    if can_view {
+        do_thirdperson(view_setup, snapshot.pawn);
+        if camera.change_fov.get() {
+            let scoped = memory::safe_read::<bool>(
+                snapshot.pawn + crate::schema!("C_CSPlayerPawn", "m_bIsScoped"),
+            )
+            .unwrap_or(false);
+            let target = if scoped && camera.scoped_fov_override.get() {
+                camera.scoped_fov.get()
+            } else {
+                camera.fov.get()
+            };
+            memory::write(view_setup + VIEW_SETUP_VIEW_FOV, target);
+            update_fov_sensitivity(camera, snapshot.pawn);
+        }
+        if settings::MISC.removals.recoil.get() {
+            memory::write(
+                view_setup + VIEW_SETUP_RECOIL_ANGLES,
+                crate::systems::input::get_camera_angles(),
+            );
         }
     }
+    let flags = memory::safe_read::<u8>(view_setup + VIEW_SETUP_VIEW_FLAGS).unwrap_or(0);
+    if camera.change_aspect_ratio.get() {
+        let aspect = camera.aspect_ratio.get();
+        if aspect.is_finite() && aspect > 0.0 {
+            let base_fov = memory::safe_read::<f32>(view_setup + VIEW_SETUP_VIEW_FOV)
+                .unwrap_or(90.0);
+            memory::write(
+                view_setup + VIEW_SETUP_VIEW_FOV,
+                scale_horizontal_fov(base_fov, aspect),
+            );
+            memory::write(view_setup + VIEW_SETUP_ASPECT_RATIO, aspect);
+            memory::write(
+                view_setup + VIEW_SETUP_VIEW_FLAGS,
+                flags | VIEW_FLAG_EXPLICIT_ASPECT_RATIO,
+            );
+        }
+    } else if flags & VIEW_FLAG_EXPLICIT_ASPECT_RATIO != 0 {
+        memory::write(
+            view_setup + VIEW_SETUP_VIEW_FLAGS,
+            flags & !VIEW_FLAG_EXPLICIT_ASPECT_RATIO,
+        );
+    }
+}
+
+fn engine_command(command: &str) {
+    let address = crate::systems::function("engine_client_cmd");
+    let engine = crate::addresses::globals::get().source2engine_to_client;
+    if address == 0 || engine == 0 {
+        return;
+    }
+    let Ok(text) = std::ffi::CString::new(command) else {
+        return;
+    };
+    let call: unsafe extern "system" fn(usize, usize, *const i8, i32) =
+        unsafe { memory::as_fn(address) };
+    unsafe { call(engine, 0, text.as_ptr(), 0x7ffef001) };
+}
+
+fn reveal_radar() {
+    if !settings::MISC.reveal_radar.get() {
+        return;
+    }
+    let snapshot = local::get();
+    if !snapshot.is_valid() {
+        return;
+    }
+    let spotted_state = crate::schema!("C_CSPlayerPawn", "m_entitySpottedState");
+    let spotted = crate::schema!("EntitySpottedState_t", "m_bSpotted");
+    for cached in crate::systems::entities::by_type(crate::systems::entities::EntityType::Player) {
+        let controller = cached.pointer;
+        if controller == 0 {
+            continue;
+        }
+        let alive = memory::safe_read::<bool>(
+            controller + crate::schema!("CCSPlayerController", "m_bPawnIsAlive"),
+        )
+        .unwrap_or(false);
+        if !alive {
+            continue;
+        }
+        let handle = memory::safe_read::<u32>(
+            controller + crate::schema!("CBasePlayerController", "m_hPawn"),
+        )
+        .unwrap_or(0);
+        let pawn = crate::systems::entities::lookup(handle);
+        if pawn == 0 || pawn == snapshot.view_pawn() {
+            continue;
+        }
+        let team = memory::safe_read::<i32>(pawn + crate::schema!("C_BaseEntity", "m_iTeamNum"))
+            .unwrap_or(0);
+        if !snapshot.is_this_other_team(team) {
+            continue;
+        }
+        let _ = memory::safe_write::<bool>(pawn + spotted_state + spotted, &true);
+    }
+}
+
+#[derive(Default)]
+struct ViewmodelCache {
+    x: f32,
+    y: f32,
+    z: f32,
+    fov: f32,
+    valid: bool,
+}
+
+fn viewmodel_adjust() {
+    static CACHE: OnceLock<Mutex<ViewmodelCache>> = OnceLock::new();
+    let cfg = &settings::MISC.viewmodel_adjust;
+    if !cfg.enabled.get() {
+        if let Ok(mut cache) = CACHE.get_or_init(|| Mutex::new(ViewmodelCache::default())).lock() {
+            cache.valid = false;
+        }
+        return;
+    }
+    let x = cfg.offset_x.get();
+    let y = cfg.offset_y.get();
+    let z = cfg.offset_z.get();
+    let fov = cfg.fov.get();
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(ViewmodelCache::default()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !cache.valid || cache.x != x {
+        crate::systems::cvar_set_f32("viewmodel_offset_x", x);
+    }
+    if !cache.valid || cache.y != y {
+        crate::systems::cvar_set_f32("viewmodel_offset_y", y);
+    }
+    if !cache.valid || cache.z != z {
+        crate::systems::cvar_set_f32("viewmodel_offset_z", z);
+    }
+    if !cache.valid || cache.fov != fov {
+        crate::systems::cvar_set_f32("viewmodel_fov", fov);
+    }
+    cache.x = x;
+    cache.y = y;
+    cache.z = z;
+    cache.fov = fov;
+    cache.valid = true;
+}
+
+#[derive(Default)]
+struct NameState {
+    active: bool,
+    controller: usize,
+    original: String,
+    last_sent: String,
+}
+
+fn name_changer() {
+    static STATE: OnceLock<Mutex<NameState>> = OnceLock::new();
+    let state = STATE.get_or_init(|| Mutex::new(NameState::default()));
+    let cfg = &settings::MISC.name_changer;
+    let enabled = cfg.clantag.get() || cfg.override_name.get();
+    let snapshot = local::get();
+    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+    if !enabled {
+        if st.active && snapshot.controller != 0 && !st.original.is_empty() {
+            let original = st.original.clone();
+            drop(st);
+            engine_command(&format!("setinfo name \"{original}\""));
+            *state.lock().unwrap_or_else(|e| e.into_inner()) = NameState::default();
+        } else {
+            *st = NameState::default();
+        }
+        return;
+    }
+    if snapshot.controller == 0 {
+        return;
+    }
+    if !st.active {
+        let pointer = memory::safe_read::<usize>(
+            snapshot.controller + crate::schema!("CCSPlayerController", "m_sSanitizedPlayerName"),
+        )
+        .unwrap_or(0);
+        let original = if pointer != 0 {
+            memory::try_read_string(pointer, 127).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        st.original = if original.is_empty() { "Player".to_owned() } else { original };
+        st.active = true;
+        st.controller = snapshot.controller;
+        st.last_sent.clear();
+    } else if st.controller != snapshot.controller {
+        st.controller = snapshot.controller;
+        st.last_sent.clear();
+    }
+    let configured = cfg.name.get();
+    let base_name = if cfg.override_name.get() && !configured.is_empty() {
+        configured
+    } else {
+        st.original.clone()
+    };
+    let mut display = base_name.clone();
+    if cfg.clantag.get() {
+        const TAG: &[u8] = b"blanket.wtf";
+        let tick = crate::systems::tick_count().max(0);
+        let phase_count = (TAG.len() * 2) as i32;
+        let phase = (tick / 16) % phase_count;
+        let reveal = if phase <= TAG.len() as i32 {
+            phase as usize
+        } else {
+            (phase_count - phase) as usize
+        };
+        let visible = &TAG[..reveal.min(TAG.len())];
+        if !visible.is_empty() {
+            let tag = String::from_utf8_lossy(visible);
+            display = format!("[{tag}] {base_name}");
+        }
+    }
+    if display == st.last_sent {
+        return;
+    }
+    st.last_sent = display.clone();
+    drop(st);
+    engine_command(&format!("setinfo name \"{display}\""));
+}
+
+fn preserve_killfeed() {
+    static LAST_SPAWN: Mutex<f32> = Mutex::new(f32::NAN);
+    let snapshot = local::get();
+    if !snapshot.is_alive || snapshot.pawn == 0 {
+        return;
+    }
+    let find = crate::systems::function("find_hud_element");
+    if find == 0 {
+        return;
+    }
+    let find_fn: unsafe extern "system" fn(*const i8) -> usize = unsafe { memory::as_fn(find) };
+    let name = b"CCSGO_HudDeathNotice\0";
+    let hud = unsafe { find_fn(name.as_ptr() as *const i8) };
+    if hud == 0 {
+        return;
+    }
+    let timeout = if settings::MISC.preserve_killfeed.get() { 1000.0 } else { 1.5 };
+    let _ = memory::safe_write::<f32>(hud + 0x58, &timeout);
+    let spawn = memory::safe_read::<f32>(
+        snapshot.pawn + crate::schema!("C_CSPlayerPawnBase", "m_flLastSpawnTimeIndex"),
+    )
+    .unwrap_or(0.0);
+    let mut last = LAST_SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != spawn {
+        let clear = crate::systems::function("hud_death_notice_clear");
+        if clear != 0 {
+            let clear_fn: unsafe extern "system" fn(usize) = unsafe { memory::as_fn(clear) };
+            unsafe { clear_fn(hud.wrapping_sub(0x20)) };
+        }
+        *last = spawn;
+    }
+}
+
+/// Frame-stage features that are driven from the world frame hook.
+pub fn on_frame_stage() {
+    viewmodel_adjust();
+    reveal_radar();
+    name_changer();
+    preserve_killfeed();
 }
 
 pub fn on_level_init() {

@@ -277,6 +277,66 @@ impl Bound {
     }
 }
 
+/// Applies every key-bound setting for the current frame. Hold bindings mirror
+/// the key state; toggle bindings flip once per key press.
+pub fn process_binds() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    fn down(vk: i32) -> bool {
+        vk > 0 && vk < 256 && unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
+    }
+    fn apply(bound: &Bound, down: &dyn Fn(i32) -> bool) {
+        let key = bound.key.key();
+        match bound.key.mode() {
+            BIND_HOLD_ON => bound.value.set(key > 0 && down(key)),
+            BIND_HOLD_OFF => bound.value.set(key <= 0 || !down(key)),
+            BIND_TOGGLE => {
+                if key <= 0 {
+                    return;
+                }
+                // Edge detection per bound: the previous key state lives in a
+                // small table keyed by the bound's stable address.
+                static PREV: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
+                let address = bound as *const Bound as usize;
+                let pressed = down(key);
+                let mut table = PREV.lock().unwrap_or_else(|e| e.into_inner());
+                let was = match table.iter_mut().find(|(id, _)| *id == address) {
+                    Some((_, state)) => {
+                        let previous = *state;
+                        *state = pressed;
+                        previous
+                    }
+                    None => {
+                        table.push((address, pressed));
+                        false
+                    }
+                };
+                if pressed && !was {
+                    bound.value.toggle();
+                }
+            }
+            _ => {}
+        }
+    }
+    let combat = &*COMBAT;
+    for group in combat.ragebot.groups.iter() {
+        apply(&group.min_damage_override, &down);
+        apply(&group.hitchance_override, &down);
+    }
+    for group in combat.legitbot.groups.iter() {
+        apply(&group.aimbot, &down);
+        apply(&group.triggerbot, &down);
+    }
+    apply(&combat.antiaim.manual_left, &down);
+    apply(&combat.antiaim.manual_right, &down);
+    apply(&combat.quickpeek.enabled, &down);
+    apply(&combat.duckpeek.enabled, &down);
+    apply(&(*MISC).camera.thirdperson, &down);
+    let movement = &*MOVEMENT;
+    apply(&movement.edgejump, &down);
+    apply(&movement.edgestop, &down);
+    apply(&movement.slowwalk, &down);
+}
+
 // ---------------------------------------------------------------------------
 // Combat
 // ---------------------------------------------------------------------------

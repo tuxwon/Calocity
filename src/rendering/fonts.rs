@@ -37,9 +37,18 @@ pub fn initialize() -> bool {
     if fonts.initialized {
         return true;
     }
-    fonts.inter_bold = to_ref(xdraw::load_font(INTER_BOLD, 16.0, 1024, 1024));
-    fonts.menu = to_ref(xdraw::load_font(MUSEO_BOLD, 13.0, 1024, 1024));
-    fonts.smallest_pixel7 = to_ref(xdraw::load_font(PIXEL7_SMALLEST, 10.5, 512, 512));
+    // Load only the faces that are still missing, so a retry after a partial
+    // failure never leaks a second atlas for an already loaded face.
+    if fonts.inter_bold.is_none() {
+        fonts.inter_bold = to_ref(xdraw::load_font(INTER_BOLD, 16.0, 1024, 1024));
+    }
+    if fonts.menu.is_none() {
+        fonts.menu = to_ref(xdraw::load_font(MUSEO_BOLD, 13.0, 1024, 1024));
+    }
+    if fonts.smallest_pixel7.is_none() {
+        fonts.smallest_pixel7 =
+            to_ref(xdraw::load_font(PIXEL7_SMALLEST, 10.5, 512, 512));
+    }
     fonts.initialized = fonts.menu.is_some();
     if fonts.initialized {
         if let Some(menu) = fonts.menu {

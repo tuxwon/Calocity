@@ -213,6 +213,7 @@ pub fn on_level_init() {
     if scene.skybox.get() {
         systems::cvar_set_i32("r_skybox_override", scene.selected_skybox.get());
     }
+    weather::release();
     reset_skybox_state();
 }
 
@@ -259,6 +260,7 @@ pub fn on_frame_stage() {
         }
     }
     weather::on_frame_stage();
+    crate::features::misc::on_frame_stage();
 }
 
 pub fn on_draw_skybox_array_pre(mesh_array: usize, mesh_count: i32) {
@@ -879,6 +881,12 @@ pub mod weather {
         }
         state.effect_index = effect;
         state.last_type = kind;
+    }
+
+    pub fn release() {
+        let mut state = state().lock().unwrap_or_else(|e| e.into_inner());
+        release_particles(&mut state);
+        state.last_round_start = 0.0;
     }
 
     pub fn on_frame_stage() {
