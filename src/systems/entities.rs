@@ -136,9 +136,6 @@ pub fn force_update() {
     // present/game thread for hundreds of milliseconds.
     let mut cursor = FORCE_CURSOR.lock().unwrap_or_else(|e| e.into_inner());
     let start = *cursor;
-    if start == 0 {
-        cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
-    }
     let end = (start + 128).min(2048);
     for index in start..end {
         let entity = get_by_index(index as i32);
