@@ -221,27 +221,43 @@ fn tick_count() -> u64 {
     COUNTER.fetch_add(1, Ordering::Relaxed)
 }
 
-fn describe_address(address: usize) -> String {
+fn loader_module_identity(address: usize) -> (usize, String) {
     let mut path = [0u8; 260];
-    let mut module_name = String::from("unknown");
-    let mut module_base = 0usize;
     unsafe {
         use windows_sys::Win32::Foundation::HMODULE;
         use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameA, GetModuleHandleExA};
         let mut handle: HMODULE = std::ptr::null_mut();
-        let flags = 0x0000_0004 | 0x0000_0002;
+        let flags = 0x0000_0004 | 0x0000_0002; // FROM_ADDRESS | UNCHANGED_REFCOUNT
         if GetModuleHandleExA(flags, address as *const u8, &mut handle) != 0 && !handle.is_null() {
-            module_base = handle as usize;
+            let base = handle as usize;
             let length = GetModuleFileNameA(handle, path.as_mut_ptr(), path.len() as u32) as usize;
             let end = length.min(path.len());
             let text = String::from_utf8_lossy(&path[..end]);
-            module_name = text
+            let name = text
                 .rsplit(['\\', '/'])
                 .next()
-                .unwrap_or("unknown")
+                .filter(|name| !name.is_empty())
+                .unwrap_or("module")
                 .to_string();
+            return (base, name);
         }
     }
+    (0, String::from("unknown"))
+}
+
+fn module_identity(address: usize) -> (usize, String) {
+    // A manual-mapped image is not in the loader module list. Check our own
+    // recorded image range first so crash reports still name it.
+    if let Some((start, end)) = MODULE_RANGE.get() {
+        if address >= *start && address < *end {
+            return (*start, String::from("calocity.dll"));
+        }
+    }
+    loader_module_identity(address)
+}
+
+fn describe_address(address: usize) -> String {
+    let (module_base, module_name) = module_identity(address);
     if module_base == 0 {
         format!("unknown+0x{address:X}")
     } else {
@@ -250,28 +266,7 @@ fn describe_address(address: usize) -> String {
 }
 
 pub fn record_crash(code: u32, address: usize, accessed: usize, phase: &str) {
-    let mut path = [0u8; 260];
-    let mut module_name = String::from("unknown");
-    let mut module_base = 0usize;
-    unsafe {
-        use windows_sys::Win32::Foundation::HMODULE;
-        use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameA, GetModuleHandleExA};
-        let mut handle: HMODULE = std::ptr::null_mut();
-        let flags = 0x0000_0004 | 0x0000_0002; // FROM_ADDRESS | UNCHANGED_REFCOUNT
-        let found = GetModuleHandleExA(flags, address as *const u8, &mut handle);
-        if found != 0 && !handle.is_null() {
-            module_base = handle as usize;
-            let length =
-                GetModuleFileNameA(handle, path.as_mut_ptr(), path.len() as u32) as usize;
-            let end = length.min(path.len());
-            let text = String::from_utf8_lossy(&path[..end]);
-            module_name = text
-                .rsplit(['\\', '/'])
-                .next()
-                .unwrap_or("unknown")
-                .to_string();
-        }
-    }
+    let (module_base, module_name) = module_identity(address);
     let offset = if module_base != 0 {
         address.wrapping_sub(module_base)
     } else {

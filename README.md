@@ -33,6 +33,15 @@ calocity/target/release/calocity.dll
 
 The menu key can be changed in the **Misc** tab.
 
+## Manual map
+
+Manual mapping is supported. The mapper must copy the image with its PE
+headers, apply base relocations, resolve imports (including API-set and
+forwarded exports), keep the import table readable, and call the DLL entry
+point with `DLL_PROCESS_ATTACH`. The DLL finds its own image base through a
+base relocation, so it does not need a loader module entry. The `vertdll.dll`
+import redirect runs during startup in both injection modes.
+
 The log is written to:
 
 ```

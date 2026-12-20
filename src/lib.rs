@@ -28,24 +28,16 @@ pub mod viewport;
 
 use windows_sys::Win32::Foundation::HMODULE;
 
+extern "C" {
+    static __ImageBase: u8;
+}
+
+/// The linker fills `__ImageBase` with this image's load address. The address
+/// has a base relocation entry, so it is correct with LoadLibrary and with a
+/// manual mapper that applies relocations. Never fall back to the main
+/// executable handle: that is CS2, not this DLL.
 fn own_module_handle() -> HMODULE {
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleExA, GetModuleHandleA};
-    const FROM_ADDRESS: u32 = 0x0000_0004;
-    const UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
-    let mut handle: HMODULE = std::ptr::null_mut();
-    let marker = own_module_handle as *const u8;
-    let result = unsafe {
-        GetModuleHandleExA(
-            FROM_ADDRESS | UNCHANGED_REFCOUNT,
-            marker,
-            &mut handle,
-            
-        )
-    };
-    if result == 0 {
-        return unsafe { GetModuleHandleA(std::ptr::null()) };
-    }
-    handle
+    std::ptr::addr_of!(__ImageBase) as HMODULE
 }
 
 fn initialize() {
@@ -53,8 +45,18 @@ fn initialize() {
     diag::install_crash_handlers();
     let module = own_module_handle() as usize;
     let module_size = memory::get_module_size(module);
+    log!(
+        diag::Level::Info,
+        "manual map TLS status {}, own base 0x{module:X}",
+        TLS_STATUS.load(std::sync::atomic::Ordering::Relaxed)
+    );
     diag::set_module(module, module_size);
     security::regions::add_module(module);
+    log!(
+        diag::Level::Info,
+        "module base 0x{module:X}, size 0x{module_size:X}, sync imports patched {}",
+        PATCHED_SYNC.load(std::sync::atomic::Ordering::Relaxed)
+    );
 
     if !logging::console::initialize() {
         log!(diag::Level::Error, "failed to initialize console logging");
@@ -97,10 +99,15 @@ fn initialize() {
         log!(diag::Level::Error, "failed to initialize the Present hook");
         return;
     }
+    diag::set_phase("thread pool");
+    log!(diag::Level::Info, "thread pool: starting");
     if !threadpool::initialize() {
         log!(diag::Level::Error, "failed to initialize thread pool");
         return;
     }
+    log!(diag::Level::Info, "thread pool: ready");
+    diag::set_phase("cvar unlock");
+    log!(diag::Level::Info, "cvar unlock: starting");
     if let Some(cvar) = addresses::globals::cvar() {
         if !cvar.unlock_all() {
             log!(diag::Level::Error, "failed to unlock hidden cvars");
@@ -109,6 +116,167 @@ fn initialize() {
     }
     hooks::mark_ready();
     log!(diag::Level::Info, "calocity initialized");
+}
+
+static PATCHED_SYNC: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TLS_STATUS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+#[repr(C, align(16))]
+struct FakeLoaderEntry([u8; 0x200]);
+
+fn loader_owns_module(base: usize) -> bool {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleExA;
+    const FROM_ADDRESS: u32 = 0x0000_0004;
+    const UNCHANGED_REFCOUNT: u32 = 0x0000_0002;
+    let mut handle: HMODULE = std::ptr::null_mut();
+    let found = unsafe {
+        GetModuleHandleExA(
+            FROM_ADDRESS | UNCHANGED_REFCOUNT,
+            base as *const u8,
+            &mut handle,
+        )
+    };
+    found != 0 && !handle.is_null()
+}
+
+fn tls_directory(base: usize) -> Option<usize> {
+    unsafe {
+        if *(base as *const u16) != 0x5A4D {
+            return None;
+        }
+        let nt = base + *(base.wrapping_add(0x3C) as *const i32) as usize;
+        if *(nt as *const u32) != 0x0000_4550 {
+            return None;
+        }
+        let optional = nt + 24;
+        if *(optional as *const u16) != 0x20b {
+            return None;
+        }
+        let rva = *((optional + 0x70 + 9 * 8) as *const u32) as usize;
+        if rva == 0 {
+            return None;
+        }
+        let directory = base + rva;
+        let index_slot = *((directory + 16) as *const usize);
+        if index_slot == 0 {
+            return None;
+        }
+        Some(directory)
+    }
+}
+
+/// Finds ntdll!LdrpHandleTlsData, which is not exported. The signature is the
+/// one used by current manual mappers for Windows 10 and 11 x64.
+fn find_ldrp_handle_tls_data() -> usize {
+    unsafe {
+        let base = memory::get_module_base("ntdll.dll");
+        if base == 0 {
+            return 0;
+        }
+        let nt = base + *(base.wrapping_add(0x3C) as *const i32) as usize;
+        if *(nt as *const u32) != 0x0000_4550 {
+            return 0;
+        }
+        let count = *(nt.wrapping_add(6) as *const u16) as usize;
+        let optional_size = *(nt.wrapping_add(0x14) as *const u16) as usize;
+        let first = nt + 0x18 + optional_size;
+        for index in 0..count {
+            let header = first + index * 0x28;
+            let name = std::slice::from_raw_parts(header as *const u8, 8);
+            if !name.starts_with(b".text") {
+                continue;
+            }
+            let virtual_size = *(header.wrapping_add(8) as *const u32) as usize;
+            let virtual_address = *(header.wrapping_add(12) as *const u32) as usize;
+            if virtual_size < 64 {
+                continue;
+            }
+            let section = std::slice::from_raw_parts(
+                base.wrapping_add(virtual_address) as *const u8,
+                virtual_size,
+            );
+            let mut offset = 0usize;
+            while offset + 4 + 8 + 24 <= section.len() {
+                if section[offset] == 0x44
+                    && section[offset + 1] == 0x8D
+                    && section[offset + 3] == 0x09
+                {
+                    let mut matched = false;
+                    for gap in 5..=24 {
+                        let at = offset + 4 + gap;
+                        if at + 8 > section.len() {
+                            break;
+                        }
+                        if section[at] == 0xB2
+                            && section[at + 1] == 0x01
+                            && section[at + 2] == 0x48
+                            && section[at + 3] == 0x8B
+                            && section[at + 5] == 0x30
+                            && section[at + 6] == 0xE8
+                        {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if matched {
+                        let low = offset.saturating_sub(0x400);
+                        for start in (low..offset).rev() {
+                            if section[start] == 0xCC
+                                && section[start + 1] == 0xCC
+                                && section[start + 2] == 0xCC
+                            {
+                                let mut function = start;
+                                while function < offset && section[function] == 0xCC {
+                                    function += 1;
+                                }
+                                if function < offset {
+                                    return base.wrapping_add(virtual_address + function);
+                                }
+                            }
+                        }
+                    }
+                }
+                offset += 1;
+            }
+        }
+    }
+    0
+}
+
+/// A manual mapper runs DllMain but does not add the module to ntdll's TLS
+/// list. Rust std uses native thread-local variables, so without this the first
+/// std::thread spawn aborts. Registering with LdrpHandleTlsData gives every
+/// current and future thread its TLS block.
+fn install_manual_map_tls(base: usize) {
+    use std::sync::atomic::Ordering;
+    if loader_owns_module(base) {
+        TLS_STATUS.store(-1, Ordering::Relaxed);
+        return;
+    }
+    let Some(directory) = tls_directory(base) else {
+        TLS_STATUS.store(-2, Ordering::Relaxed);
+        return;
+    };
+    unsafe {
+        let index_slot = *((directory + 16) as *const usize);
+        if *(index_slot as *const u32) != 0 {
+            TLS_STATUS.store(1, Ordering::Relaxed);
+            return;
+        }
+        let handler = find_ldrp_handle_tls_data();
+        if handler == 0 {
+            TLS_STATUS.store(-3, Ordering::Relaxed);
+            return;
+        }
+        let size = memory::get_module_size(base);
+        let mut entry = FakeLoaderEntry([0u8; 0x200]);
+        *(entry.0.as_mut_ptr().add(0x30) as *mut usize) = base;
+        *(entry.0.as_mut_ptr().add(0x40) as *mut u32) = size as u32;
+        let register: unsafe extern "system" fn(*mut u8, u32) -> i32 =
+            std::mem::transmute(handler);
+        let result = register(entry.0.as_mut_ptr(), 1);
+        TLS_STATUS.store(if result >= 0 { 2 } else { result }, Ordering::Relaxed);
+    }
 }
 
 fn cstr_eq(ptr: *const u8, expected: &[u8]) -> bool {
@@ -131,12 +299,15 @@ fn cstr_eq(ptr: *const u8, expected: &[u8]) -> bool {
 /// synchronization path faults when its enclave context is not initialized.
 /// Point the three IAT slots at the working KernelBase exports instead.
 fn patch_sync_imports() {
+    use std::sync::atomic::Ordering;
     use windows_sys::Win32::System::Memory::{VirtualProtect, PAGE_READWRITE};
+    PATCHED_SYNC.store(0, Ordering::Relaxed);
     let base = own_module_handle() as usize;
     let kernel_base = memory::get_module_base("kernelbase.dll");
     if base == 0 || kernel_base == 0 {
         return;
     }
+    let mut patched = 0usize;
     unsafe {
         let nt = base + *((base + 0x3c) as *const u32) as usize;
         if *(nt as *const u32) != 0x0000_4550 {
@@ -183,6 +354,7 @@ fn patch_sync_imports() {
                                     *(slot as *mut usize) = target;
                                     let mut ignored = 0u32;
                                     VirtualProtect(slot as *const c_void, 8, old, &mut ignored);
+                                    patched += 1;
                                 }
                             }
                         }
@@ -194,6 +366,7 @@ fn patch_sync_imports() {
             descriptor += 20;
         }
     }
+    PATCHED_SYNC.store(patched, Ordering::Relaxed);
 }
 
 extern "system" fn init_thread(_parameter: *mut c_void) -> u32 {
@@ -203,6 +376,7 @@ extern "system" fn init_thread(_parameter: *mut c_void) -> u32 {
 }
 
 extern "C" fn on_load() {
+    install_manual_map_tls(own_module_handle() as usize);
     patch_sync_imports();
     use windows_sys::Win32::System::Threading::CreateThread;
     let thread = unsafe {

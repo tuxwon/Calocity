@@ -35,6 +35,7 @@ pub fn initialize() -> bool {
         .map(|count| count.get().saturating_sub(1))
         .unwrap_or(1)
         .max(1);
+    crate::log!(crate::diag::Level::Info, "thread pool: workers {workers}");
     let shared = Arc::new((
         Mutex::new(Queues {
             pending: [
@@ -49,9 +50,17 @@ pub fn initialize() -> bool {
     ));
     for index in 0..workers {
         let shared = Arc::clone(&shared);
+        crate::log!(
+            crate::diag::Level::Info,
+            "thread pool: spawning worker {index}"
+        );
         std::thread::Builder::new()
             .name(format!("calocity-worker-{index}"))
             .spawn(move || loop {
+                crate::log!(
+                    crate::diag::Level::Info,
+                    "thread pool: worker {index} entered"
+                );
                 let task = {
                     let (lock, signal) = &*shared;
                     let mut queues = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -78,6 +87,7 @@ pub fn initialize() -> bool {
             .expect("calocity worker thread");
     }
     let _ = POOL.set(Pool { shared, workers });
+    crate::log!(crate::diag::Level::Info, "thread pool: pool ready");
     true
 }
 
