@@ -146,8 +146,8 @@ fn watermark() {
     }
 
     let w = theme::watermark_width(&segments).min(sw as f32 - 28.0);
-    let mut dl = xdraw::get(xdraw::Layer::Middle);
-    theme::watermark(&mut dl, sw as f32 - w - 14.0, 14.0, w, &segments);
+    let dl = xdraw::get(xdraw::Layer::Middle);
+    theme::watermark(dl, sw as f32 - w - 14.0, 14.0, w, &segments);
 }
 
 fn network_server_tick() -> i32 {
@@ -210,8 +210,8 @@ fn read_gameinfo(csgo: &std::path::Path) -> Option<String> {
         }
         if let Ok(bytes) = std::fs::read(&path) {
             let text = String::from_utf8_lossy(&bytes);
-            let mut lines = text.lines();
-            while let Some(line) = lines.next() {
+            let lines = text.lines();
+            for line in lines {
                 if line.contains("\"game\"") || line.contains("maps/") {
                     if let Some(start) = line.find("maps/") {
                         let rest = &line[start..];
@@ -249,8 +249,8 @@ fn keybinds() {
     let w = theme::list_width("Keybinds", &rows, 170.0, 300.0);
     let h = theme::list_height(rows.len());
     let y = (sh as f32 - h) * 0.5;
-    let mut dl = xdraw::get(xdraw::Layer::Middle);
-    theme::list_panel(&mut dl, 14.0, y, w, "Keybinds", &rows, 1.0);
+    let dl = xdraw::get(xdraw::Layer::Middle);
+    theme::list_panel(dl, 14.0, y, w, "Keybinds", &rows, 1.0);
 }
 
 fn collect_active_binds() -> Vec<(&'static str, i32)> {

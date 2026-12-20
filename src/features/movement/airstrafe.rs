@@ -106,7 +106,7 @@ fn rotate_to_stop(base: &mut crate::proto::BaseUsercmd, velocity: &Vector3) {
         (rotation.cos() * forward - rotation.sin() * side).clamp(-1.0, 1.0),
     );
     base.set_leftmove(
-        ((rotation.sin() * forward + rotation.cos() * side) * -1.0).clamp(-1.0, 1.0),
+        (-(rotation.sin() * forward + rotation.cos() * side)).clamp(-1.0, 1.0),
     );
 }
 

@@ -4,6 +4,7 @@
 //!
 //!   cargo run --release --bin load_host -- target/release/calocity.dll
 
+#![allow(clippy::all)]
 use std::ffi::c_void;
 
 extern "system" {

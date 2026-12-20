@@ -102,7 +102,7 @@ pub fn on_create_move(cmd: *mut Usercmd) {
     let stop = |base: &mut crate::proto::BaseUsercmd, rotation: f32, move_speed: f32| {
         let fwd = (move_speed / max_weapon_speed).clamp(0.0, 1.0);
         base.set_forwardmove((rotation.cos() * fwd).clamp(-1.0, 1.0));
-        base.set_leftmove((rotation.sin() * fwd * -1.0).clamp(-1.0, 1.0));
+        base.set_leftmove((-rotation.sin() * fwd).clamp(-1.0, 1.0));
     };
     let accelerate = crate::systems::cvar_f32("sv_accelerate").unwrap_or(0.0);
     let accel_speed = accelerate * max_weapon_speed * prestate.surface_friction * cstypes::TICK_INTERVAL;

@@ -215,8 +215,8 @@ pub fn draw() {
                         changed = true;
                     }
                 }
-                v if (0x30..=0x39).contains(&v) || (0x41..=0x5A).contains(&v) => {
-                    if value.len() < 32 {
+                v if ((0x30..=0x39).contains(&v) || (0x41..=0x5A).contains(&v))
+                    && value.len() < 32 => {
                         let ch = (v as u8) as char;
                         let ch = if key_down(0x10) {
                             ch.to_ascii_uppercase()
@@ -226,7 +226,6 @@ pub fn draw() {
                         value.push(ch);
                         changed = true;
                     }
-                }
                 _ => {}
             }
         }
@@ -250,7 +249,7 @@ pub fn draw() {
         st.y = (my - st.drag_off_y).clamp(0.0, (sh - 40.0).max(0.0));
     }
 
-    let mut dl = xdraw::get(xdraw::Layer::Top);
+    let dl = xdraw::get(xdraw::Layer::Top);
     let _scope = theme::FontScope::new();
     let x = st.x;
     let y = st.y;
@@ -359,7 +358,7 @@ pub fn draw() {
     let weapon_group = st.weapon_group;
     let target = st.target;
     let mut ui = Ui {
-        dl: &mut dl,
+        dl: dl,
         mx,
         my,
         left_click,

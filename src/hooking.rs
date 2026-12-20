@@ -4,41 +4,24 @@ use std::sync::Mutex;
 use crate::logging::console;
 use crate::security::prologues;
 
-mod mh {
-    use std::ffi::c_void;
-    extern "C" {
-        pub fn MH_Initialize() -> i32;
-        pub fn MH_CreateHook(
-            target: *mut c_void,
-            detour: *mut c_void,
-            original: *mut *mut c_void,
-        ) -> i32;
-        pub fn MH_EnableHook(target: *mut c_void) -> i32;
-        pub fn MH_DisableHook(target: *mut c_void) -> i32;
-        pub fn MH_RemoveHook(target: *mut c_void) -> i32;
-    }
-}
-
-const MH_OK: i32 = 0;
-const MH_ERROR_ALREADY_INITIALIZED: i32 = 1;
-const MH_ERROR_NOT_CREATED: i32 = 4;
-const MH_ERROR_ALREADY_ENABLED: i32 = 5;
-const MH_ERROR_DISABLED: i32 = 7;
+use min_hook_rs::{self, HookError};
 
 fn ensure_initialized() -> bool {
     use std::sync::atomic::{AtomicI32, Ordering};
     static STATE: AtomicI32 = AtomicI32::new(0);
-    let mut current = STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+    let current = STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
     if current.is_err() {
         while STATE.load(Ordering::Acquire) == 1 {
             std::thread::yield_now();
         }
         return STATE.load(Ordering::Acquire) == 2;
     }
-    let status = unsafe { mh::MH_Initialize() };
-    let ready = status == MH_OK || status == MH_ERROR_ALREADY_INITIALIZED;
+    let ready = match min_hook_rs::initialize() {
+        Ok(()) => true,
+        Err(HookError::AlreadyInitialized) => true,
+        Err(_) => false,
+    };
     STATE.store(if ready { 2 } else { -1 }, Ordering::Release);
-    current = Ok(0);
     let _ = current;
     ready
 }
@@ -77,20 +60,23 @@ impl Jmp {
         if target == 0 || hook_function == 0 || !ensure_initialized() {
             return false;
         }
-        let mut trampoline: *mut c_void = std::ptr::null_mut();
-        let status = unsafe {
-            mh::MH_CreateHook(
-                target as *mut c_void,
-                hook_function as *mut c_void,
-                &mut trampoline,
-            )
+        let trampoline = match min_hook_rs::create_hook(
+            target as *mut c_void,
+            hook_function as *mut c_void,
+        ) {
+            Ok(value) if !value.is_null() => value,
+            Ok(_) => {
+                console::print(format_args!("MinHook create failed: null trampoline at {target:X}"));
+                return false;
+            }
+            Err(status) => {
+                console::print(format_args!(
+                    "MinHook create failed: {} at {target:X}",
+                    status.as_str()
+                ));
+                return false;
+            }
         };
-        if status != MH_OK || trampoline.is_null() {
-            console::print(format_args!(
-                "MinHook create failed: status {status} at {target:X}"
-            ));
-            return false;
-        }
         self.target = target;
         self.hook = hook_function;
         self.trampoline = trampoline as usize;
@@ -113,13 +99,16 @@ impl Jmp {
         if self.enabled {
             return true;
         }
-        let status = unsafe { mh::MH_EnableHook(self.target as *mut c_void) };
-        if status != MH_OK && status != MH_ERROR_ALREADY_ENABLED {
-            console::print(format_args!(
-                "MinHook enable failed: status {status} at {:X}",
-                self.target
-            ));
-            return false;
+        match min_hook_rs::enable_hook(self.target as *mut c_void) {
+            Ok(()) | Err(HookError::Enabled) => {}
+            Err(status) => {
+                console::print(format_args!(
+                    "MinHook enable failed: {} at {:X}",
+                    status.as_str(),
+                    self.target
+                ));
+                return false;
+            }
         }
         self.enabled = true;
         true
@@ -132,9 +121,9 @@ impl Jmp {
         if !self.enabled {
             return true;
         }
-        let status = unsafe { mh::MH_DisableHook(self.target as *mut c_void) };
-        if status != MH_OK && status != MH_ERROR_DISABLED {
-            return false;
+        match min_hook_rs::disable_hook(self.target as *mut c_void) {
+            Ok(()) | Err(HookError::Disabled) => {}
+            Err(_) => return false,
         }
         self.enabled = false;
         true
@@ -144,12 +133,14 @@ impl Jmp {
         if !self.is_valid() {
             return;
         }
-        let status = unsafe { mh::MH_RemoveHook(self.target as *mut c_void) };
-        if status != MH_OK && status != MH_ERROR_NOT_CREATED {
-            console::print(format_args!(
-                "MinHook remove failed: status {status} at {:X}",
-                self.target
-            ));
+        if let Err(status) = min_hook_rs::remove_hook(self.target as *mut c_void) {
+            if status != HookError::NotCreated {
+                console::print(format_args!(
+                    "MinHook remove failed: {} at {:X}",
+                    status.as_str(),
+                    self.target
+                ));
+            }
         }
         *self = Self::new();
     }

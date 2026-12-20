@@ -129,11 +129,10 @@ pub fn apply_camera(view_setup: usize) {
             if scoped && camera.scoped_fov_override.get() {
                 target = camera.scoped_fov.get();
             }
-            if camera.change_aspect_ratio.get() {
-                if memory::safe_read::<f32>(view_setup + 0x20).is_some() {
+            if camera.change_aspect_ratio.get()
+                && memory::safe_read::<f32>(view_setup + 0x20).is_some() {
                     memory::write(view_setup + 0x20, camera.aspect_ratio.get());
                 }
-            }
             memory::write(view_setup + 0x18, target);
         }
     }

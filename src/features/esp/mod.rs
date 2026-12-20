@@ -123,12 +123,12 @@ pub fn draw() {
         if !bbox.valid {
             continue;
         }
-        let mut dl = xdraw::get(xdraw::Layer::Middle);
+        let dl = xdraw::get(xdraw::Layer::Middle);
         let _scope = theme::FontScope::new();
         let base_color = team_color(enemy);
         if overlay.bbox.enabled.get() {
             draw_box(
-                &mut dl,
+                dl,
                 &bbox,
                 overlay.bbox.style.get(),
                 overlay.bbox.corner_length.get(),
@@ -142,7 +142,7 @@ pub fn draw() {
             );
         }
         if overlay.health_bar.enabled.get() {
-            draw_health(&mut dl, &bbox, health, &overlay.health_bar, base_color);
+            draw_health(dl, &bbox, health, &overlay.health_bar, base_color);
         }
         if overlay.name.enabled.get() {
             let name = player_name(controller);
@@ -235,7 +235,7 @@ pub fn draw() {
             }
         }
         if overlay.info_flags.enabled.get() {
-            draw_flags(&mut dl, &bbox, controller, pawn, &overlay.info_flags, bbox.center());
+            draw_flags(dl, &bbox, controller, pawn, &overlay.info_flags, bbox.center());
         }
     }
 }

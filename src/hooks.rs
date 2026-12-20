@@ -145,7 +145,7 @@ unsafe extern "system" fn present_detour(swap_chain: *mut c_void, sync: u32, fla
     if frame == 1 {
         START.store(ticks(), Ordering::Release);
         diag::write(Level::Info, "present: first frame through the hook");
-    } else if frame % 300 == 0 {
+    } else if frame.is_multiple_of(300) {
         let start = START.load(Ordering::Acquire);
         let elapsed = ticks().saturating_sub(start).max(1);
         diag::write(

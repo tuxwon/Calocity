@@ -12,8 +12,6 @@ You need:
 
 - Windows 10 or 11, 64-bit
 - Rust stable with the MSVC toolchain
-- Visual Studio Build Tools with the C++ toolchain
-- the C++ reference tree at `../project` (for MinHook, stb_truetype and nanosvg)
 
 Build from the `calocity` folder:
 
@@ -26,8 +24,6 @@ The DLL is at:
 ```
 calocity/target/release/calocity.dll
 ```
-
-`build.rs` compiles the vendored MinHook, the font bridge and the SVG bridge.
 
 ## Inject
 

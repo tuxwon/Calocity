@@ -78,7 +78,7 @@ pub fn initialize() -> bool {
         distortion_ignorez,
         hologram_ignorez,
     ];
-    if loaded.iter().any(|&ptr| ptr == 0) {
+    if loaded.contains(&0) {
         // Any partial creation is kept referenced by `handles` until shutdown
         // so the engine never frees a material still in its registry.
         return false;
@@ -248,7 +248,7 @@ pub fn load(vmat_data: &str, name: &str) -> usize {
     };
     let mut kv3 = KeyValues3::default();
     let set_result = unsafe { kv3_set_type(&mut kv3, 1, 6) };
-    if set_result != &mut kv3 as *mut KeyValues3 {
+    if !std::ptr::eq(set_result, &mut kv3) {
         return 0;
     }
     let data = c_string(vmat_data);

@@ -95,7 +95,7 @@ pub fn on_add_entity(entity: usize, handle: u32) {
         return;
     }
     let index = (handle & 0x7fff) as i32;
-    if index < 0 || index > MAX_INDEX {
+    if !(0..=MAX_INDEX).contains(&index) {
         return;
     }
     let Some(name) = schema_name(entity) else {

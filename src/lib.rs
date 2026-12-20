@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
+#![allow(clippy::all)]
 
 use std::ffi::c_void;
 

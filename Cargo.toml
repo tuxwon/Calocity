@@ -7,10 +7,11 @@ description = "Calocity - CS2 internal"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[build-dependencies]
-cc = "1"
-
 [dependencies]
+ab_glyph = "0.2.33"
+min_hook_rs = "2.2.1"
+resvg = "0.45"
+usvg = "0.45"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

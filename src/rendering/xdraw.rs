@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 
 use super::shaders;
+use ab_glyph::Font as _;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Color {
@@ -156,8 +157,8 @@ impl Default for Glyph {
 pub struct Font {
     // Fonts live for the lifetime of the renderer and are only touched on the
     // present thread; they are shared through immutable settings-style state.
-    handle: *mut c_void,
-    _data: Box<[u8]>,
+    font: ab_glyph::FontVec,
+    scale: f32,
     atlas_tex: ID3D11Texture2D,
     atlas_srv: ID3D11ShaderResourceView,
     atlas_w: i32,
@@ -177,56 +178,45 @@ pub struct Font {
     atlas_dirty: bool,
 }
 
-extern "C" {
-    fn calo_font_create(data: *const u8, len: i32, size: f32) -> *mut c_void;
-    fn calo_font_destroy(handle: *mut c_void);
-    fn calo_font_metrics(handle: *mut c_void, out: *mut f32);
-    fn calo_font_has_glyph(handle: *mut c_void, cp: i32) -> i32;
-    fn calo_font_glyph(
-        handle: *mut c_void,
-        cp: i32,
-        out: *mut f32,
-        width: *mut i32,
-        height: *mut i32,
-        pixels: *mut u8,
-        capacity: i32,
-    ) -> i32;
-    fn calo_svg_rasterize(text: *const i8, scale: f32, out_w: *mut i32, out_h: *mut i32) -> *mut u8;
-    fn calo_svg_free(pixels: *mut u8);
-}
-
 unsafe impl Send for Font {}
 unsafe impl Sync for Font {}
 
 impl Font {
     fn has_glyph(&self, cp: u32) -> bool {
-        if self.handle.is_null() {
-            return false;
+        if let Some(ch) = char::from_u32(cp) {
+            self.font.glyph_id(ch).0 != 0 || cp == 32
+        } else {
+            false
         }
-        unsafe { calo_font_has_glyph(self.handle, cp as i32) != 0 }
     }
 
     fn rasterize(&mut self, cp: u32) -> bool {
-        if self.handle.is_null() {
+        let Some(ch) = char::from_u32(cp) else {
             return false;
-        }
-        let mut out = [0.0f32; 4];
-        let mut gw = 0i32;
-        let mut gh = 0i32;
-        let ok = unsafe {
-            calo_font_glyph(
-                self.handle,
-                cp as i32,
-                out.as_mut_ptr(),
-                &mut gw,
-                &mut gh,
-                std::ptr::null_mut(),
-                0,
-            )
         };
-        if ok == 0 {
-            return false;
-        }
+        let glyph_id = self.font.glyph_id(ch);
+        let advance = self.font.h_advance_unscaled(glyph_id) * self.scale;
+        let outlined = {
+            let glyph = glyph_id.with_scale(ab_glyph::PxScale::from(self.scale));
+            self.font.outline_glyph(glyph)
+        };
+        let (gw, gh, bitmap, bearing_x, top) = if let Some(outlined) = outlined {
+            let bounds = outlined.px_bounds();
+            let w = bounds.width().max(0.0) as i32;
+            let h = bounds.height().max(0.0) as i32;
+            let mut bmp = vec![0u8; (w.max(0) * h.max(0)) as usize];
+            if w > 0 && h > 0 {
+                outlined.draw(|x, y, c| {
+                    let idx = y as usize * w as usize + x as usize;
+                    if idx < bmp.len() {
+                        bmp[idx] = (c * 255.0).clamp(0.0, 255.0) as u8;
+                    }
+                });
+            }
+            (w, h, bmp, bounds.min.x, bounds.min.y)
+        } else {
+            (0, 0, Vec::new(), 0.0, 0.0)
+        };
         let gw_usize = gw.max(0) as usize;
         let gh_usize = gh.max(0) as usize;
         if self.pen_x + gw + 1 > self.atlas_w {
@@ -238,25 +228,13 @@ impl Font {
             self.glyphs.insert(
                 cp,
                 Glyph {
-                    advance: out[0],
+                    advance,
                     ..Glyph::default()
                 },
             );
             return true;
         }
         if gw_usize > 0 && gh_usize > 0 {
-            let mut bitmap = vec![0u8; gw_usize * gh_usize];
-            unsafe {
-                calo_font_glyph(
-                    self.handle,
-                    cp as i32,
-                    std::ptr::null_mut(),
-                    &mut gw,
-                    &mut gh,
-                    bitmap.as_mut_ptr(),
-                    (gw_usize * gh_usize) as i32,
-                );
-            }
             for y in 0..gh_usize {
                 for x in 0..gw_usize {
                     let dst = ((self.pen_y as usize + y) * self.atlas_w as usize
@@ -270,11 +248,11 @@ impl Font {
             }
         }
         let glyph = Glyph {
-            advance: out[0],
-            bearing_x: out[1],
-            // stb reports the bitmap top as a downward offset from the
-            // baseline; the atlas draw subtracts bearing_y from the baseline.
-            bearing_y: -out[2],
+            advance,
+            bearing_x,
+            // ab_glyph reports the bitmap top as a (possibly negative) offset
+            // from the baseline; the atlas draw subtracts bearing_y.
+            bearing_y: -top,
             width: gw as f32,
             height: gh as f32,
             atlas_x: self.pen_x as f32,
@@ -286,6 +264,7 @@ impl Font {
             self.row_h = self.row_h.max(gh);
             self.atlas_dirty = true;
         }
+        let _ = (gw_usize, gh_usize);
         true
     }
 
@@ -1113,16 +1092,15 @@ impl DrawList {
                 (Some(a), Some(b)) => a.as_raw() == b.as_raw(),
                 _ => false,
             };
-            if same_tex && last.has_scissor == has_clip {
-                if !has_clip
+            if same_tex && last.has_scissor == has_clip
+                && (!has_clip
                     || (last.scissor.left == clip.left
                         && last.scissor.top == clip.top
                         && last.scissor.right == clip.right
-                        && last.scissor.bottom == clip.bottom)
+                        && last.scissor.bottom == clip.bottom))
                 {
                     return;
                 }
-            }
         }
         self.commands.push(DrawCmd {
             idx_offset: self.indices.len() as u32,
@@ -1739,14 +1717,14 @@ impl DrawList {
                 out_ny = (normals[(i - 1) as usize * 2 + 1] + normals[i as usize * 2 + 1]) * 0.5;
             }
             let dm = (out_nx * out_nx + out_ny * out_ny).sqrt();
-            let miter;
-            if dm > 0.0001 {
+            
+            let miter = if dm > 0.0001 {
                 out_nx /= dm;
                 out_ny /= dm;
-                miter = (1.0 / dm).min(4.0);
+                (1.0 / dm).min(4.0)
             } else {
-                miter = 1.0;
-            }
+                1.0
+            };
             (out_nx, out_ny, miter)
         };
         if !aa {
@@ -1846,14 +1824,14 @@ impl DrawList {
                 out_ny = (normals[(i - 1) as usize * 2 + 1] + normals[i as usize * 2 + 1]) * 0.5;
             }
             let dm = (out_nx * out_nx + out_ny * out_ny).sqrt();
-            let miter;
-            if dm > 0.0001 {
+            
+            let miter = if dm > 0.0001 {
                 out_nx /= dm;
                 out_ny /= dm;
-                miter = (1.0 / dm).min(4.0);
+                (1.0 / dm).min(4.0)
             } else {
-                miter = 1.0;
-            }
+                1.0
+            };
             (out_nx, out_ny, miter)
         };
         let get_color = |i: usize| -> Color { colors[i.min(colors.len() - 1)] };
@@ -2458,24 +2436,26 @@ pub fn load_svg(data: &[u8], scale: f32) -> Option<SvgTexture> {
     if !state_opt().is_some() {
         return None;
     }
-    let mut text = Vec::with_capacity(data.len() + 1);
-    text.extend_from_slice(data);
-    text.push(0);
-    let mut w = 0i32;
-    let mut h = 0i32;
-    let pixels = unsafe {
-        calo_svg_rasterize(text.as_ptr() as *const i8, scale, &mut w, &mut h)
-    };
-    if pixels.is_null() {
+    if !(scale > 0.0) {
         return None;
     }
-    let slice = unsafe { std::slice::from_raw_parts(pixels, (w * h * 4) as usize) };
-    let srv = create_srv_from_rgba(slice, w, h);
-    unsafe { calo_svg_free(pixels) };
+    let text = std::str::from_utf8(data).ok()?;
+    let opt = usvg::Options::default();
+    let tree = usvg::Tree::from_str(text, &opt).ok()?;
+    let size = tree.size();
+    let w = (size.width() * scale).round().max(1.0) as u32;
+    let h = (size.height() * scale).round().max(1.0) as u32;
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return None;
+    }
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let srv = create_srv_from_rgba(pixmap.data(), w as i32, h as i32);
     srv.map(|srv| SvgTexture {
         srv,
-        width: w as u32,
-        height: h as u32,
+        width: w,
+        height: h,
     })
 }
 
@@ -2494,16 +2474,18 @@ pub fn load_font(
     if data.is_empty() || !(size_px > 0.0) || atlas_w <= 0 || atlas_h <= 0 {
         return std::ptr::null_mut();
     }
-    let owned: Box<[u8]> = data.to_vec().into_boxed_slice();
-    let handle = unsafe { calo_font_create(owned.as_ptr(), owned.len() as i32, size_px) };
-    if handle.is_null() {
+    let font_vec = match ab_glyph::FontVec::try_from_vec(data.to_vec()) {
+        Ok(font) => font,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let height_unscaled = font_vec.height_unscaled();
+    if !(height_unscaled > 0.0) {
         return std::ptr::null_mut();
     }
-    let mut metrics = [0.0f32; 3];
-    unsafe { calo_font_metrics(handle, metrics.as_mut_ptr()) };
-    let ascent = metrics[0];
-    let descent = metrics[1];
-    let line_gap = metrics[2];
+    let scale = size_px / height_unscaled;
+    let ascent = font_vec.ascent_unscaled() * scale;
+    let descent = font_vec.descent_unscaled() * scale;
+    let line_gap = font_vec.line_gap_unscaled() * scale;
     let line_height = ascent - descent + line_gap;
     let atlas_bitmap = vec![0u8; (atlas_w * atlas_h * 4) as usize];
     let td = D3D11_TEXTURE2D_DESC {
@@ -2528,7 +2510,6 @@ pub fn load_font(
     };
     let mut atlas_tex = None;
     if unsafe { device.CreateTexture2D(&td, Some(&init), Some(&mut atlas_tex)) }.is_err() {
-        unsafe { calo_font_destroy(handle) };
         return std::ptr::null_mut();
     }
     let mut atlas_srv = None;
@@ -2537,12 +2518,11 @@ pub fn load_font(
     }
     .is_err()
     {
-        unsafe { calo_font_destroy(handle) };
         return std::ptr::null_mut();
     }
     let mut font = Box::new(Font {
-        handle,
-        _data: owned,
+        font: font_vec,
+        scale,
         atlas_tex: atlas_tex.unwrap(),
         atlas_srv: atlas_srv.unwrap(),
         atlas_w,
@@ -2684,10 +2664,8 @@ pub fn device() -> Option<ID3D11Device> {
 
 pub fn shutdown() {
     if let Some(st) = state_opt() {
-        for font in st.fonts.drain(..) {
-            if !font.handle.is_null() {
-                unsafe { calo_font_destroy(font.handle) };
-            }
+        for _font in st.fonts.drain(..) {
+            // Fonts own their data; dropping releases it.
         }
         st.font_stack.clear();
         st.primary_font = std::ptr::null_mut();

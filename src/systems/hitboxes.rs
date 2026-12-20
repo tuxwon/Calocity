@@ -17,19 +17,12 @@ pub struct Hitbox {
 }
 
 #[derive(Clone, Copy)]
+#[derive(Default)]
 pub struct Set {
     pub entries: [Hitbox; 20],
     pub count: i32,
 }
 
-impl Default for Set {
-    fn default() -> Self {
-        Self {
-            entries: [Hitbox::default(); 20],
-            count: 0,
-        }
-    }
-}
 
 impl Set {
     pub fn as_slice(&self) -> &[Hitbox] {
@@ -139,7 +132,7 @@ pub fn hitgroup_from_hitbox(hitbox: i32) -> i32 {
         0 => 1,
         1 => 8,
         2 | 3 => 3,
-        4 | 5 | 6 => 2,
+        4..=6 => 2,
         7 | 9 | 11 => 7,
         8 | 10 | 12 => 6,
         13 | 15 | 16 => 5,
