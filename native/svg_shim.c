@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 
 static int calo_hex_digit(char c) {
     if (c >= '0' && c <= '9') return c - '0';

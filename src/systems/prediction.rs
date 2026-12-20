@@ -201,6 +201,7 @@ pub fn capture_prestate(local_pawn: usize, movement_services: usize) {
     lock().prestate = state;
 }
 
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn prepare_command(cmd: *mut Usercmd, local: &crate::systems::local::Snapshot) -> bool {
     let mut inner = lock();
     inner.prepared = false;
@@ -538,6 +539,7 @@ fn call_vfunc_f32(object: usize, index: usize, value: f32) {
 }
 
 /// Landing timing capture, called from the movement record-landing hook.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn capture_landing(jump: usize, data: *const MoveData) {
     let mut inner = lock();
     if !inner.capture_landing || jump != inner.modern_jump || data.is_null() || inner.prestate.landed_tick >= 0 {
@@ -562,6 +564,7 @@ pub fn capture_landing(jump: usize, data: *const MoveData) {
 }
 
 /// Ground timing capture, called from the movement set-ground hook.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn capture_ground(movement: usize, data: *const MoveData, trace: *const c_void) {
     let mut inner = lock();
     if !inner.capture_landing || movement != inner.movement || data.is_null() || trace.is_null() {
