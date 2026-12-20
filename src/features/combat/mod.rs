@@ -2,6 +2,7 @@
 //! anti-aim, autostop and resolver support.
 
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
@@ -32,6 +33,8 @@ pub struct Ctx {
 }
 
 static CTX: OnceLock<Mutex<Ctx>> = OnceLock::new();
+static FIRING_THIS_TICK: AtomicBool = AtomicBool::new(false);
+static AIR_STOP_THIS_COMMAND: AtomicBool = AtomicBool::new(false);
 
 fn ctx_slot() -> &'static Mutex<Ctx> {
     CTX.get_or_init(|| Mutex::new(Ctx::default()))
@@ -39,6 +42,18 @@ fn ctx_slot() -> &'static Mutex<Ctx> {
 
 pub fn ctx() -> Ctx {
     *ctx_slot().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn is_firing_this_tick() -> bool {
+    FIRING_THIS_TICK.load(Ordering::Relaxed)
+}
+
+pub fn air_stop_this_command() -> bool {
+    AIR_STOP_THIS_COMMAND.load(Ordering::Relaxed)
+}
+
+pub fn should_stop() -> bool {
+    false
 }
 
 fn read<T: Copy>(address: usize) -> Option<T> {
@@ -421,6 +436,7 @@ pub fn rage(cmd: *mut Usercmd, view_angles: Vector3) {
     }
     if inaccuracy <= 0.009 && spread <= 0.009 || hitchance >= required {
         set_attack(cmd, true);
+        FIRING_THIS_TICK.store(true, Ordering::Relaxed);
     }
 }
 
@@ -588,6 +604,8 @@ pub fn sniper_state() -> (bool, f32) {
 
 /// Called from the CreateMove detour before movement runs.
 pub fn on_create_move(cmd: *mut Usercmd) {
+    FIRING_THIS_TICK.store(false, Ordering::Relaxed);
+    AIR_STOP_THIS_COMMAND.store(false, Ordering::Relaxed);
     if cmd.is_null() {
         return;
     }

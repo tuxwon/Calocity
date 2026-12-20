@@ -10,6 +10,8 @@ pub mod jumpbug;
 pub mod moonwalk;
 pub mod slowwalk;
 pub mod strafe_math;
+pub mod subtick_strafer;
+pub mod test_strafer;
 
 use crate::math::Vector3;
 use crate::memory;
@@ -28,6 +30,8 @@ pub fn on_create_move(cmd: *mut crate::proto::Usercmd, movement_buttons: usize) 
     jumpbug::on_create_move(cmd);
     bhop::before_prediction(cmd);
     fastladder::on_create_move(cmd);
+    subtick_strafer::on_create_move(cmd);
+    test_strafer::on_create_move(cmd);
     let _ = movement_buttons;
 }
 
@@ -101,5 +105,5 @@ pub(crate) fn collision_hull(pawn: usize, movement: usize) -> CollisionHull {
 
 /// The dedicated subtick strafer is not active yet, so airstrafe owns the tick.
 pub(crate) fn test_strafer_handled() -> bool {
-    false
+    test_strafer::handled_this_tick()
 }

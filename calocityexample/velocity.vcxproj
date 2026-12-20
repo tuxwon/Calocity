@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Build">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{d30ae6e8-620d-42e0-b3f4-804cafe20f44}</ProjectGuid>
+    <RootNamespace>velocitycs2</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutDir>$(ProjectDir)bin\</OutDir>
+    <IntDir>$(ProjectDir)bin\intermediates\$(Configuration)\</IntDir>
+    <IncludePath>project/external/xdraw/dependencies/freetype;project/;$(IncludePath)</IncludePath>
+    <TargetName>velocity-debug</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>$(ProjectDir)bin\</OutDir>
+    <IntDir>$(ProjectDir)bin\intermediates\$(Configuration)\</IntDir>
+    <IncludePath>project/external/xdraw/dependencies/freetype;project/;$(IncludePath)</IncludePath>
+    <TargetName>velocity</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level1</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>false</IntrinsicFunctions>
+      <PreprocessorDefinitions>VELOCITYCS2_EXPORTS;_WINDOWS;_USRDLL;DEV;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <InlineFunctionExpansion>Disabled</InlineFunctionExpansion>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+      <LanguageStandard_C>stdclatest</LanguageStandard_C>
+      <Optimization>Disabled</Optimization>
+      <ObjectFileName>$(IntDir)%(RelativeDir)</ObjectFileName>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <RemoveUnreferencedCodeData>true</RemoveUnreferencedCodeData>
+      <EnableParallelCodeGeneration>true</EnableParallelCodeGeneration>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>entry</EntryPointSymbol>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level1</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;VELOCITYCS2_EXPORTS;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
+      <FavorSizeOrSpeed>Size</FavorSizeOrSpeed>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+      <LanguageStandard_C>stdclatest</LanguageStandard_C>
+      <Optimization>MinSpace</Optimization>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <RemoveUnreferencedCodeData>true</RemoveUnreferencedCodeData>
+      <EnableParallelCodeGeneration>true</EnableParallelCodeGeneration>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EntryPointSymbol>entry</EntryPointSymbol>
+      <OptimizeReferences>true</OptimizeReferences>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="project\core\features\changer\impl\agents.cpp" />
+    <ClCompile Include="project\core\features\changer\impl\gloves.cpp" />
+    <ClCompile Include="project\core\features\changer\impl\guns.cpp" />
+    <ClCompile Include="project\core\features\changer\impl\weapon_cosmetics.cpp" />
+    <ClCompile Include="project\core\features\changer\impl\econ_item_system.cpp" />
+    <ClCompile Include="project\core\features\changer\impl\knives.cpp" />
+    <ClCompile Include="project\core\features\combat\impl\legit.cpp" />
+    <ClCompile Include="project\core\features\combat\impl\misc.cpp" />
+    <ClCompile Include="project\core\features\combat\impl\rage.cpp" />
+    <ClCompile Include="project\core\features\combat\impl\rage_resolver.cpp" />
+    <ClCompile Include="project\skeet\resolver.cpp" />
+    <ClCompile Include="project\core\features\combat\impl\double_tap.cpp" />
+    <ClCompile Include="project\core\features\combat\impl\shared.cpp" />
+    <ClCompile Include="project\core\features\esp\item\item.chams.cpp" />
+    <ClCompile Include="project\core\features\esp\item\item.glow.cpp" />
+    <ClCompile Include="project\core\features\esp\item\item.overlay.cpp" />
+    <ClCompile Include="project\core\features\esp\other\other.overlay.cpp" />
+    <ClCompile Include="project\core\features\esp\player\player.chams.cpp" />
+    <ClCompile Include="project\core\features\esp\player\player.glow.cpp" />
+    <ClCompile Include="project\core\features\esp\player\player.overlay.cpp" />
+    <ClCompile Include="project\core\features\esp\projectile\projectile.overlay.cpp" />
+    <ClCompile Include="project\core\features\misc\impl\camera.cpp" />
+    <ClCompile Include="project\core\features\misc\impl\dlight.cpp" />
+    <ClCompile Include="project\core\features\misc\impl\hud.cpp" />
+    <ClCompile Include="project\core\features\misc\impl\impacts.cpp" />
+    <ClCompile Include="project\core\features\misc\impl\other.cpp" />
+    <ClCompile Include="project\core\features\misc\impl\projectile.trajectory.cpp" />
+    <ClCompile Include="project\core\features\misc\impl\removals.cpp" />
+    <ClCompile Include="project\core\features\misc\impl\scoreboard_weapons.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\airstrafe.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\subtick_strafer.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\test_strafer.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\bunnyhop.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\edgebug.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\edgejump.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\edgestop.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\fastladder.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\jumpbug.cpp" />
+    <ClCompile Include="project\core\features\movement\impl\slowwalk.cpp" />
+    <ClCompile Include="project\core\features\world\impl\scene.cpp" />
+    <ClCompile Include="project\core\features\world\impl\smoke.cpp" />
+    <ClCompile Include="project\core\features\world\impl\weather.cpp" />
+    <ClCompile Include="project\core\hooks\impl\cheat.cpp" />
+    <ClCompile Include="project\core\hooks\impl\utility.cpp" />
+    <ClCompile Include="project\core\rendering\impl\context.cpp" />
+    <ClCompile Include="project\core\rendering\impl\fonts.cpp" />
+    <ClCompile Include="project\core\rendering\impl\menu\menu.config.cpp" />
+    <ClCompile Include="project\core\rendering\impl\menu\menu.core.cpp" />
+    <ClCompile Include="project\core\rendering\impl\menu\menu.legitbot.cpp" />
+    <ClCompile Include="project\core\rendering\impl\menu\menu.misc.cpp" />
+    <ClCompile Include="project\core\rendering\impl\menu\menu.player.cpp" />
+    <ClCompile Include="project\core\rendering\impl\menu\menu.ragebot.cpp" />
+    <ClCompile Include="project\core\rendering\impl\menu\menu.skins.cpp" />
+    <ClCompile Include="project\core\rendering\impl\menu\menu.world.cpp" />
+    <ClCompile Include="project\core\rendering\impl\widgets.cpp" />
+    <ClCompile Include="project\core\systems\impl\bones.cpp" />
+    <ClCompile Include="project\core\systems\impl\bounds.cpp" />
+    <ClCompile Include="project\core\systems\impl\entities.cpp" />
+    <ClCompile Include="project\core\systems\impl\events.cpp" />
+    <ClCompile Include="project\core\systems\impl\frame_data.cpp" />
+    <ClCompile Include="project\core\systems\impl\hitboxes.cpp" />
+    <ClCompile Include="project\core\systems\impl\icons.cpp" />
+    <ClCompile Include="project\core\systems\impl\input.cpp" />
+    <ClCompile Include="project\core\systems\impl\legit_input.cpp" />
+    <ClCompile Include="project\core\systems\impl\local.cpp" />
+    <ClCompile Include="project\core\systems\impl\materials.cpp" />
+    <ClCompile Include="project\core\systems\impl\prediction.cpp" />
+    <ClCompile Include="project\core\systems\impl\engine_prediction.cpp" />
+    <ClCompile Include="project\core\systems\impl\schemas.cpp" />
+    <ClCompile Include="project\core\systems\impl\tracing.cpp" />
+    <ClCompile Include="project\core\systems\impl\view.cpp" />
+    <ClCompile Include="project\entry.cpp" />
+    <ClCompile Include="project\external\lz4\lz4.c">
+    </ClCompile>
+    <ClCompile Include="project\external\xdraw\xdraw.cpp" />
+    <ClCompile Include="project\external\xdraw\xui\xui.cpp" />
+    <ClCompile Include="project\signatures\patterns.cpp" />
+    <ClCompile Include="project\utilities\addresses\impl\functions.cpp" />
+    <ClCompile Include="project\utilities\addresses\impl\globals.cpp" />
+    <ClCompile Include="project\utilities\addresses\impl\interfaces\engine_cvar.cpp" />
+    <ClCompile Include="project\utilities\addresses\impl\modules.cpp" />
+    <ClCompile Include="project\utilities\hooking\impl\allocator.cpp" />
+    <ClCompile Include="project\utilities\hooking\impl\jmp.cpp" />
+    <ClCompile Include="project\utilities\hooking\impl\manager.cpp" />
+    <ClCompile Include="project\external\minhook\buffer.c" />
+    <ClCompile Include="project\external\minhook\hook.c" />
+    <ClCompile Include="project\external\minhook\trampoline.c" />
+    <ClCompile Include="project\external\minhook\hde\hde.c" />
+    <ClCompile Include="project\utilities\logging\impl\console.cpp" />
+    <ClCompile Include="project\utilities\logging\impl\popup.cpp" />
+    <ClCompile Include="project\utilities\math\math.cpp" />
+    <ClCompile Include="project\utilities\memory\memory.cpp" />
+    <ClCompile Include="project\utilities\overrides.cpp" />
+    <ClCompile Include="project\utilities\proto\proto.cpp" />
+    <ClCompile Include="project\utilities\random\random.cpp" />
+    <ClCompile Include="project\utilities\security\impl\prologues.cpp" />
+    <ClCompile Include="project\utilities\security\impl\regions.cpp" />
+    <ClCompile Include="project\utilities\steam\impl\friends.cpp" />
+    <ClCompile Include="project\utilities\steam\impl\user.cpp" />
+    <ClCompile Include="project\utilities\steam\impl\utils.cpp" />
+    <ClCompile Include="project\utilities\threadpool\threadpool.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="project\core\features\changer\changer.hpp" />
+    <ClInclude Include="project\core\features\combat\combat.hpp" />
+    <ClInclude Include="project\core\features\esp\esp.hpp" />
+    <ClInclude Include="project\core\features\features.hpp" />
+    <ClInclude Include="project\core\features\misc\misc.hpp" />
+    <ClInclude Include="project\core\features\movement\movement.hpp" />
+    <ClInclude Include="project\core\features\movement\subtick_strafe_math.hpp" />
+    <ClInclude Include="project\utilities\input_camera.hpp" />
+    <ClInclude Include="project\utilities\movement_prediction.hpp" />
+    <ClInclude Include="project\utilities\command_repeats.hpp" />
+    <ClInclude Include="project\utilities\weapon_timing.hpp" />
+    <ClInclude Include="project\core\resources\fonts\museo.hpp" />
+    <ClInclude Include="project\core\features\changer\weapon_cosmetics.hpp" />
+    <ClInclude Include="project\core\rendering\theme.hpp" />
+    <ClInclude Include="project\core\features\combat\double_tap.hpp" />
+    <ClInclude Include="project\utilities\subtick_steps.hpp" />
+    <ClInclude Include="project\utilities\air_stop.hpp" />
+    <ClInclude Include="project\core\features\combat\rage_prediction.hpp" />
+    <ClInclude Include="project\utilities\shot_tracking.hpp" />
+    <ClInclude Include="project\core\features\world\world.hpp" />
+    <ClInclude Include="project\core\hooks\hooks.hpp" />
+    <ClInclude Include="project\core\rendering\rendering.hpp" />
+    <ClInclude Include="project\core\resources\fonts\inter.hpp" />
+    <ClInclude Include="project\core\resources\fonts\pixel7.hpp" />
+    <ClInclude Include="project\core\resources\particles\effects.hpp" />
+    <ClInclude Include="project\core\resources\particles\weather.hpp" />
+    <ClInclude Include="project\core\settings.hpp" />
+    <ClInclude Include="project\core\systems\systems.hpp" />
+    <ClInclude Include="project\external\bc7.hpp" />
+    <ClInclude Include="project\external\config.hpp" />
+    <ClInclude Include="project\external\lz4\lz4.h" />
+    <ClInclude Include="project\external\nlohmann\json.hpp" />
+    <ClInclude Include="project\external\xdraw\dependencies\freetype\include.hpp" />
+    <ClInclude Include="project\external\xdraw\dependencies\nanosvg\include.hpp" />
+    <ClInclude Include="project\external\xdraw\dependencies\nanosvg\x\nanosvg.h" />
+    <ClInclude Include="project\external\xdraw\dependencies\nanosvg\x\nanosvgrast.h" />
+    <ClInclude Include="project\external\xdraw\dependencies\shaders.hpp" />
+    <ClInclude Include="project\external\xdraw\xdraw.hpp" />
+    <ClInclude Include="project\external\xdraw\xui\xui.hpp" />
+    <ClInclude Include="project\signatures\game_addresses.hpp" />
+    <ClInclude Include="project\signatures\patterns.hpp" />
+    <ClInclude Include="project\core\features\combat\command_angles.hpp" />
+    <ClInclude Include="project\core\features\combat\antiaim_angles.hpp" />
+    <ClInclude Include="project\core\features\combat\rage_policy.hpp" />
+    <ClInclude Include="project\core\features\combat\resolver.hpp" />
+    <ClInclude Include="project\core\features\combat\nw_rage.hpp" />
+    <ClInclude Include="project\skeet\core.hpp" />
+    <ClInclude Include="project\skeet\resolver.hpp" />
+    <ClInclude Include="project\utilities\addresses\addresses.hpp" />
+    <ClInclude Include="project\utilities\addresses\interfaces.hpp" />
+    <ClInclude Include="project\utilities\animation.hpp" />
+    <ClInclude Include="project\utilities\cstypes.hpp" />
+    <ClInclude Include="project\utilities\fnv1a.hpp" />
+    <ClInclude Include="project\utilities\game_path.hpp" />
+    <ClInclude Include="project\utilities\hooking\hooking.hpp" />
+    <ClInclude Include="project\utilities\logging\logging.hpp" />
+    <ClInclude Include="project\utilities\math\math.hpp" />
+    <ClInclude Include="project\utilities\memory\memory.hpp" />
+    <ClInclude Include="project\utilities\proto\proto.hpp" />
+    <ClInclude Include="project\utilities\random\random.hpp" />
+    <ClInclude Include="project\utilities\security\security.hpp" />
+    <ClInclude Include="project\utilities\steam\steam.hpp" />
+    <ClInclude Include="project\utilities\threadpool\threadpool.hpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
